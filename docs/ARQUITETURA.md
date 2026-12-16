@@ -393,6 +393,7 @@ Não há `OpenProcess`, `ReadProcessMemory`, `WriteProcessMemory`,
 | `src/uiaccess_launcher.cpp` + manifests/rc do modo Fullscreen | Launcher elevado e artefatos do modo UIAccess não fazem parte da versão pública de leitura. |
 | `build.bat` | Script de build com compilador, bibliotecas e etapas de geração do executável. |
 | `NtfdCrosshair.rc`, `src/*.manifest`, `src/uiaccess.rc` | Recursos e manifestos de build. |
+| `installer/` (script Inno Setup), `dist/` | Gerador do instalador e instaladores gerados; não fazem parte deste repositório público. |
 | `assets/` (`ntfd-logo.png`, `ntfd-app.ico`, README de marca) | Assets de marca, não licenciados com o código. |
 | `build/`, `dist/` | Artefatos de compilação/distribuição; ignorados no `.gitignore`. |
 

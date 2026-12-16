@@ -1153,10 +1153,13 @@ void OpenRepository() {
 void InstallDownloadedUpdate() {
     const UpdateInfo info = GetUpdateInfo();
     if (info.status == UpdateStatus::Ready && FileExists(info.installerPath)) {
-        ShellExecuteW(nullptr, L"open", info.installerPath.c_str(),
-                      L"/CLOSEAPPLICATIONS /RESTARTAPPLICATIONS", nullptr,
-                      SW_SHOWNORMAL);
-        if (g_main) PostMessageW(g_main, WM_CLOSE, 0, 0);
+        const HINSTANCE result = ShellExecuteW(
+            nullptr, L"open", info.installerPath.c_str(),
+            L"/CLOSEAPPLICATIONS /RESTARTAPPLICATIONS", nullptr,
+            SW_SHOWNORMAL);
+        if (reinterpret_cast<INT_PTR>(result) > 32 && g_main) {
+            PostMessageW(g_main, WM_CLOSE, 0, 0);
+        }
     } else if (info.status == UpdateStatus::Available &&
                !info.downloadUrl.empty()) {
         ShellExecuteW(nullptr, L"open", info.downloadUrl.c_str(), nullptr,
