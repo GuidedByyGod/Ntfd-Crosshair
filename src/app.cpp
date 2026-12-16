@@ -35,7 +35,13 @@ std::wstring FormatFloat(float value) {
 
 std::wstring ColorToHex(const Gdiplus::Color& color) {
     wchar_t buffer[16] = {};
-    swprintf_s(buffer, L"#%02X%02X%02X", color.GetR(), color.GetG(), color.GetB());
+    if (color.GetA() == 255) {
+        swprintf_s(buffer, L"#%02X%02X%02X", color.GetR(), color.GetG(),
+                   color.GetB());
+    } else {
+        swprintf_s(buffer, L"#%02X%02X%02X%02X", color.GetR(), color.GetG(),
+                   color.GetB(), color.GetA());
+    }
     return buffer;
 }
 
@@ -46,7 +52,14 @@ Gdiplus::Color ParseColor(const std::wstring& text,
     wchar_t* end = nullptr;
     const unsigned long value = wcstoul(hex.c_str(), &end, 16);
     if (end == hex.c_str()) return fallback;
-    return Gdiplus::Color(255, static_cast<BYTE>((value >> 16) & 0xFF),
+    BYTE alpha = 255;
+    if (text.size() >= 9) {
+        const std::wstring ah = text.substr(7, 2);
+        wchar_t* aend = nullptr;
+        const unsigned long av = wcstoul(ah.c_str(), &aend, 16);
+        if (aend != ah.c_str()) alpha = static_cast<BYTE>(av & 0xFF);
+    }
+    return Gdiplus::Color(alpha, static_cast<BYTE>((value >> 16) & 0xFF),
                           static_cast<BYTE>((value >> 8) & 0xFF),
                           static_cast<BYTE>(value & 0xFF));
 }
@@ -412,12 +425,13 @@ void DrawCrosshair(Gdiplus::Graphics& g, const Gdiplus::PointF& center,
     const float alpha = ClampF(s.opacity / 100.0f * alphaMul, 0.0f, 1.0f);
     if (alpha <= 0.0f) return;
 
-    const BYTE a = static_cast<BYTE>(alpha * 255.0f);
+    const BYTE a = static_cast<BYTE>(alpha * s.color.GetA());
+    const BYTE oa = static_cast<BYTE>(alpha * s.outlineColor.GetA());
     const Gdiplus::Color main(a, s.color.GetR(), s.color.GetG(),
                               s.color.GetB());
-    const Gdiplus::Color outline(
-        static_cast<BYTE>(alpha * 255.0f), s.outlineColor.GetR(),
-        s.outlineColor.GetG(), s.outlineColor.GetB());
+    const Gdiplus::Color outline(oa, s.outlineColor.GetR(),
+                                 s.outlineColor.GetG(),
+                                 s.outlineColor.GetB());
 
     g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     const float border = static_cast<float>(s.border) * previewScale;
@@ -833,6 +847,8 @@ const UiTextEntry kUiTexts[] = {
     {L"Mostrar somente no FiveM", L"Show only in FiveM", L"Mostrar solo en FiveM", L"Afficher uniquement dans FiveM", L"Mostrar apenas no FiveM", L"仅在 FiveM 中显示", L"FiveM でのみ表示"},
     {L"Quando desligado, a mira aparece também fora do FiveM.", L"When off, the crosshair also appears outside FiveM.", L"Cuando está desactivado, la mira también aparece fuera de FiveM.", L"Lorsque cette option est désactivée, le réticule apparaît aussi en dehors de FiveM.", L"Quando desativado, a mira aparece também fora do FiveM.", L"关闭后，准星也会在 FiveM 之外显示。", L"オフにすると、FiveM 以外でもクロスヘアが表示されます。"},
     {L"Perfil excluído: ", L"Profile deleted: ", L"Perfil eliminado: ", L"Profil supprimé : ", L"Perfil eliminado: ", L"已删除配置：", L"プロファイルを削除しました: "},
+    {L"Cor copiada", L"Color copied", L"Color copiado", L"Couleur copiée", L"Cor copiada", L"已复制颜色", L"色をコピーしました"},
+    {L"Não foi possível copiar", L"Could not copy", L"No se pudo copiar", L"Impossible de copier", L"Não foi possível copiar", L"无法复制", L"コピーできませんでした"},
 };
 
 int UiLanguageIndex() {

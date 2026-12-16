@@ -77,8 +77,11 @@ enum : int {
     ID_PALETTE_HEX_FIELD = 186,
     ID_TOGGLE_FIVEM_ONLY = 187,
     ID_PROFILE_DELETE_FIRST = 190,  // + perfil (0..7)
-    ID_SWATCH_FIRST = 400,  // + 0..39
-    ID_SWATCH_LAST = 440,
+    ID_PICKER_WHEEL = 300,
+    ID_PICKER_HUE = 301,
+    ID_PICKER_VALUE = 302,
+    ID_PICKER_ALPHA = 303,
+    ID_PALETTE_COPY = 304,
     ID_SLIDER_FIRST = 500,  // + Field
     ID_VALUE_FIRST = 520,   // + Field
 };
@@ -129,15 +132,6 @@ const wchar_t* const kPageSubKeys[] = {
 };
 const wchar_t* const kNavKeys[] = {L"Mira", L"Banner", L"Resetar", L"Sobre"};
 
-// Paleta de 40 cores (8 colunas x 5 linhas).
-const unsigned kPalette[40] = {
-    0xFFFFFF, 0xD9DBE2, 0x9AA0AB, 0x6B7280, 0x4A4F5A, 0x1F2229, 0x000000,
-    0x8B5E3C, 0xFF5A5F, 0xE63946, 0xC1121F, 0xFF7B00, 0xFF9F1C, 0xF4A259,
-    0xE9C46A, 0xFFD23F, 0x8FD14F, 0x52B788, 0x2DC653, 0x06D6A0, 0x00B4D8,
-    0x22D3EE, 0x38BDF8, 0x7DD3FC, 0x4895EF, 0x4361EE, 0x3A86FF, 0x2D9CDB,
-    0x7B2CBF, 0x9D4EDD, 0x6A4C93, 0x5E60CE, 0xF72585, 0xFF5D8F, 0xFF8FAB,
-    0xFFB3C6, 0xFFD6E0, 0x00A896, 0x028090, 0xB5179E};
-
 // ---------------------------------------------------------------- estado
 
 std::vector<Hotspot> g_hotspots;
@@ -156,6 +150,20 @@ Gdiplus::RectF g_trackRects[F_COUNT];
 Gdiplus::RectF g_valueRects[F_COUNT];
 Gdiplus::RectF g_hexFieldRect;
 Gdiplus::RectF g_paletteAnchor[2];
+Gdiplus::RectF g_pickerHueRect;
+Gdiplus::RectF g_pickerValueRect;
+Gdiplus::RectF g_pickerAlphaRect;
+Gdiplus::RectF g_pickerCopyRect;
+float g_pickerWheelCx = 0.0f;
+float g_pickerWheelCy = 0.0f;
+float g_pickerWheelR = 1.0f;
+float g_pickH = 0.0f;
+float g_pickS = 0.0f;
+float g_pickV = 1.0f;
+float g_pickA = 1.0f;
+
+enum class PickerDrag : int { None, Wheel, Hue, Value, Alpha };
+PickerDrag g_pickerDrag = PickerDrag::None;
 
 Gdiplus::RectF g_langPillRect;
 Gdiplus::RectF g_profilesPillRect;
@@ -196,6 +204,8 @@ constexpr UINT kMsgProfileEsc = WM_APP + 11;
 std::unique_ptr<Gdiplus::Bitmap> g_blurBitmap;
 std::wstring g_blurKeyPath;
 int g_blurKey = -1;
+std::unique_ptr<Gdiplus::Bitmap> g_wheelBitmap;
+int g_wheelBitmapSize = 0;
 
 // ---------------------------------------------------------------- util
 
@@ -277,7 +287,15 @@ std::wstring ColorHex6(const Gdiplus::Color& c) {
     return buf;
 }
 
-bool ParseHexColor(const std::wstring& input, Gdiplus::Color& out) {
+std::wstring ColorHex8(const Gdiplus::Color& c) {
+    wchar_t buf[16] = {};
+    swprintf_s(buf, L"#%02X%02X%02X%02X", c.GetR(), c.GetG(), c.GetB(),
+               c.GetA());
+    return buf;
+}
+
+bool ParseHexColor(const std::wstring& input, Gdiplus::Color& out,
+                   int* digits = nullptr) {
     std::wstring h = input;
     while (!h.empty() && (h.front() == L' ' || h.front() == L'\t'))
         h.erase(h.begin());
@@ -289,10 +307,66 @@ bool ParseHexColor(const std::wstring& input, Gdiplus::Color& out) {
         if (!iswxdigit(ch)) return false;
     }
     const unsigned long value = wcstoul(h.substr(0, 6).c_str(), nullptr, 16);
-    out = Gdiplus::Color(255, static_cast<BYTE>((value >> 16) & 0xFF),
+    BYTE alpha = 255;
+    if (h.size() == 8) {
+        alpha = static_cast<BYTE>(wcstoul(h.substr(6, 2).c_str(), nullptr, 16));
+    }
+    if (digits) *digits = static_cast<int>(h.size());
+    out = Gdiplus::Color(alpha, static_cast<BYTE>((value >> 16) & 0xFF),
                          static_cast<BYTE>((value >> 8) & 0xFF),
                          static_cast<BYTE>(value & 0xFF));
     return true;
+}
+
+Gdiplus::Color HsvColor(float h, float s, float v, float a = 1.0f) {
+    h = fmodf(h, 360.0f);
+    if (h < 0.0f) h += 360.0f;
+    s = ClampF(s, 0.0f, 1.0f);
+    v = ClampF(v, 0.0f, 1.0f);
+    a = ClampF(a, 0.0f, 1.0f);
+    const float c = v * s;
+    const float hp = h / 60.0f;
+    const float x = c * (1.0f - fabsf(fmodf(hp, 2.0f) - 1.0f));
+    float r = 0.0f, g = 0.0f, b = 0.0f;
+    switch (static_cast<int>(hp) % 6) {
+        case 0: r = c; g = x; break;
+        case 1: r = x; g = c; break;
+        case 2: g = c; b = x; break;
+        case 3: g = x; b = c; break;
+        case 4: r = x; b = c; break;
+        default: r = c; b = x; break;
+    }
+    const float m = v - c;
+    return Gdiplus::Color(
+        static_cast<BYTE>(std::lround(a * 255.0f)),
+        static_cast<BYTE>(std::lround((r + m) * 255.0f)),
+        static_cast<BYTE>(std::lround((g + m) * 255.0f)),
+        static_cast<BYTE>(std::lround((b + m) * 255.0f)));
+}
+
+void RgbToHsv(const Gdiplus::Color& color, float& h, float& s, float& v,
+              float& a) {
+    const float r = color.GetR() / 255.0f;
+    const float g = color.GetG() / 255.0f;
+    const float b = color.GetB() / 255.0f;
+    a = color.GetA() / 255.0f;
+    const float mx = std::max(r, std::max(g, b));
+    const float mn = std::min(r, std::min(g, b));
+    const float d = mx - mn;
+    v = mx;
+    s = mx > 0.0f ? d / mx : 0.0f;
+    if (d <= 0.00001f) {
+        h = 0.0f;
+        return;
+    }
+    if (mx == r) {
+        h = 60.0f * fmodf((g - b) / d + 6.0f, 6.0f);
+    } else if (mx == g) {
+        h = 60.0f * ((b - r) / d + 2.0f);
+    } else {
+        h = 60.0f * ((r - g) / d + 4.0f);
+    }
+    if (h < 0.0f) h += 360.0f;
 }
 
 // ---------------------------------------------------------------- campos
@@ -1105,6 +1179,192 @@ Gdiplus::Color TargetColor() {
     return g_paletteTarget == 1 ? g_settings.outlineColor : g_settings.color;
 }
 
+void ShowToastImpl(const std::wstring& text);
+
+void SyncPickerFromTarget() {
+    RgbToHsv(TargetColor(), g_pickH, g_pickS, g_pickV, g_pickA);
+}
+
+Gdiplus::Color PickerColor() {
+    return HsvColor(g_pickH, g_pickS, g_pickV, g_pickA);
+}
+
+struct PaletteLayout {
+    Gdiplus::RectF popup;
+    Gdiplus::RectF wheel;
+    Gdiplus::PointF center;
+    float radius = 1.0f;
+    Gdiplus::RectF hue;
+    Gdiplus::RectF value;
+    Gdiplus::RectF alpha;
+    Gdiplus::RectF hex;
+    Gdiplus::RectF copy;
+};
+
+PaletteLayout ComputePaletteLayout() {
+    PaletteLayout L;
+    const float width = 360.0f;
+    const float height = 338.0f;
+    const Gdiplus::RectF anchor = g_paletteAnchor[g_paletteTarget];
+    const float minX = static_cast<float>(kMainX);
+    const float maxX = static_cast<float>(kMainRight) - width;
+    const float maxY = static_cast<float>(kWinH) - height - 10.0f;
+    const auto clampX = [&](float v) { return ClampF(v, minX, maxX); };
+    const auto clampY = [&](float v) { return ClampF(v, 10.0f, maxY); };
+
+    float x = clampX(anchor.X);
+    float y = clampY(anchor.Y + anchor.Height + 8.0f);
+    if (anchor.X + anchor.Width + 8.0f + width <=
+        static_cast<float>(kMainRight)) {
+        x = anchor.X + anchor.Width + 8.0f;
+        y = clampY(anchor.Y - 16.0f);
+    } else if (anchor.Y + anchor.Height + 8.0f + height >
+               static_cast<float>(kWinH - 10)) {
+        if (anchor.Y - height - 8.0f >= 10.0f) {
+            x = clampX(anchor.X);
+            y = anchor.Y - height - 8.0f;
+        } else {
+            x = clampX(anchor.X);
+            y = clampY(anchor.Y - height - 8.0f);
+        }
+    }
+    L.popup = Gdiplus::RectF(x, y, width, height);
+    const float wheelD = 188.0f;
+    L.wheel = Gdiplus::RectF(x + (width - wheelD) / 2.0f, y + 14.0f, wheelD,
+                             wheelD);
+    L.center = Gdiplus::PointF(L.wheel.X + wheelD / 2.0f,
+                               L.wheel.Y + wheelD / 2.0f);
+    L.radius = wheelD / 2.0f;
+    L.hue = Gdiplus::RectF(x + 16.0f, y + 214.0f, width - 32.0f, 12.0f);
+    L.value = Gdiplus::RectF(x + 16.0f, y + 238.0f, width - 32.0f, 12.0f);
+    L.alpha = Gdiplus::RectF(x + 16.0f, y + 262.0f, width - 32.0f, 12.0f);
+    L.copy = Gdiplus::RectF(x + width - 16.0f - 32.0f, y + 292.0f, 32.0f,
+                            32.0f);
+    L.hex = Gdiplus::RectF(x + 16.0f, y + 292.0f,
+                           width - 16.0f - 8.0f - 32.0f - 16.0f, 32.0f);
+    return L;
+}
+
+void UpdatePickerFromMouse(float x, float y) {
+    bool changed = false;
+    if (g_pickerDrag == PickerDrag::Wheel) {
+        const float dx = x - g_pickerWheelCx;
+        const float dy = y - g_pickerWheelCy;
+        float ang = atan2f(-dy, dx) * 180.0f / 3.14159265f;
+        if (ang < 0.0f) ang += 360.0f;
+        g_pickH = ang;
+        g_pickS = ClampF(sqrtf(dx * dx + dy * dy) / g_pickerWheelR, 0.0f,
+                         1.0f);
+        changed = true;
+    } else if (g_pickerDrag == PickerDrag::Hue) {
+        const float t = ClampF((x - g_pickerHueRect.X) / g_pickerHueRect.Width,
+                               0.0f, 1.0f);
+        g_pickH = t * 360.0f;
+        changed = true;
+    } else if (g_pickerDrag == PickerDrag::Value) {
+        const float t =
+            ClampF((x - g_pickerValueRect.X) / g_pickerValueRect.Width, 0.0f,
+                   1.0f);
+        g_pickV = t;
+        changed = true;
+    } else if (g_pickerDrag == PickerDrag::Alpha) {
+        const float t =
+            ClampF((x - g_pickerAlphaRect.X) / g_pickerAlphaRect.Width, 0.0f,
+                   1.0f);
+        g_pickA = t;
+        changed = true;
+    }
+    if (!changed) return;
+    UpdateTargetColor(PickerColor());
+    ApplySettings(false);
+}
+
+bool CopyTextToClipboard(const std::wstring& text) {
+    if (!OpenClipboard(g_main)) return false;
+    EmptyClipboard();
+    const size_t bytes = (text.size() + 1) * sizeof(wchar_t);
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!mem) {
+        CloseClipboard();
+        return false;
+    }
+    void* dst = GlobalLock(mem);
+    if (!dst) {
+        GlobalFree(mem);
+        CloseClipboard();
+        return false;
+    }
+    memcpy(dst, text.c_str(), bytes);
+    GlobalUnlock(mem);
+    if (!SetClipboardData(CF_UNICODETEXT, mem)) {
+        GlobalFree(mem);
+        CloseClipboard();
+        return false;
+    }
+    CloseClipboard();
+    return true;
+}
+
+void CopyTargetColorHex() {
+    if (CopyTextToClipboard(ColorHex8(TargetColor()))) {
+        ShowToastImpl(UiText(L"Cor copiada"));
+    } else {
+        ShowToastImpl(UiText(L"Não foi possível copiar"));
+    }
+}
+
+void EnsureWheelBitmap(int size) {
+    if (g_wheelBitmap && g_wheelBitmapSize == size) return;
+    auto bmp = std::make_unique<Gdiplus::Bitmap>(size, size,
+                                                 PixelFormat32bppARGB);
+    if (bmp->GetLastStatus() != Gdiplus::Ok) return;
+    Gdiplus::Rect rect(0, 0, size, size);
+    Gdiplus::BitmapData data{};
+    if (bmp->LockBits(&rect, Gdiplus::ImageLockModeWrite,
+                      PixelFormat32bppARGB, &data) != Gdiplus::Ok) {
+        return;
+    }
+    const float half = size / 2.0f;
+    for (int py = 0; py < size; ++py) {
+        BYTE* row = static_cast<BYTE*>(data.Scan0) +
+                    static_cast<ptrdiff_t>(py) * data.Stride;
+        for (int px = 0; px < size; ++px) {
+            BYTE* p = row + px * 4;
+            const float dx = (px + 0.5f - half) / half;
+            const float dy = (py + 0.5f - half) / half;
+            const float dist = sqrtf(dx * dx + dy * dy);
+            const float coverage =
+                ClampF((1.0f - dist) * half + 0.5f, 0.0f, 1.0f);
+            if (coverage <= 0.0f) {
+                p[0] = p[1] = p[2] = p[3] = 0;
+                continue;
+            }
+            float ang = atan2f(-dy, dx) * 180.0f / 3.14159265f;
+            if (ang < 0.0f) ang += 360.0f;
+            const float sat = ClampF(dist, 0.0f, 1.0f);
+            const float hp = ang / 60.0f;
+            const float xcol = sat * (1.0f - fabsf(fmodf(hp, 2.0f) - 1.0f));
+            float r = 0.0f, g = 0.0f, b = 0.0f;
+            switch (static_cast<int>(hp) % 6) {
+                case 0: r = sat; g = xcol; break;
+                case 1: r = xcol; g = sat; break;
+                case 2: g = sat; b = xcol; break;
+                case 3: g = xcol; b = sat; break;
+                case 4: r = xcol; b = sat; break;
+                default: r = sat; b = xcol; break;
+            }
+            const float m = 1.0f - sat;
+            p[0] = static_cast<BYTE>(std::lround((b + m) * 255.0f));
+            p[1] = static_cast<BYTE>(std::lround((g + m) * 255.0f));
+            p[2] = static_cast<BYTE>(std::lround((r + m) * 255.0f));
+            p[3] = static_cast<BYTE>(std::lround(coverage * 255.0f));
+        }
+    }
+    bmp->UnlockBits(&data);
+    g_wheelBitmap = std::move(bmp);
+    g_wheelBitmapSize = size;
+}
+
 void EnsureEditResources() {
     if (!g_editBrush) g_editBrush = CreateSolidBrush(RGB(12, 13, 16));
     if (!g_editFont) {
@@ -1198,12 +1458,21 @@ void CommitEdit(bool apply) {
         } else if (g_editMode == EditMode::MainColor ||
                    g_editMode == EditMode::PaletteColor) {
             Gdiplus::Color parsed;
-            if (ParseHexColor(text, parsed)) {
+            int digits = 0;
+            if (ParseHexColor(text, parsed, &digits)) {
+                if (digits == 6) {
+                    const Gdiplus::Color prev =
+                        (g_editMode == EditMode::MainColor)
+                            ? g_settings.color
+                            : TargetColor();
+                    parsed = Gdiplus::Color(prev.GetA(), parsed.GetR(),
+                                            parsed.GetG(), parsed.GetB());
+                }
                 if (g_editMode == EditMode::MainColor) {
                     g_settings.color = parsed;
                 } else {
                     UpdateTargetColor(parsed);
-                    g_paletteOpen = false;
+                    SyncPickerFromTarget();
                 }
                 ApplySettings(true);
             }
@@ -1232,7 +1501,7 @@ void BeginMainColorEdit() {
 }
 
 void BeginPaletteHexEdit() {
-    BeginEdit(g_paletteHexRect, ColorHex6(TargetColor()),
+    BeginEdit(g_paletteHexRect, ColorHex8(TargetColor()),
               EditMode::PaletteColor);
 }
 
@@ -1467,63 +1736,169 @@ void DrawPopups(Gdiplus::Graphics& g) {
     }
 
     if (g_paletteOpen) {
-        const Gdiplus::RectF anchor = g_paletteAnchor[g_paletteTarget];
-        const float width = 300.0f;
-        const float height = 250.0f;
-        float x = std::max(static_cast<float>(kMainX),
-                           std::min(anchor.X, static_cast<float>(kMainRight) - width));
-        float y = anchor.Y + anchor.Height + 8.0f;
-        if (y + height > static_cast<float>(kWinH - 12)) {
-            y = anchor.Y - height - 8.0f;
-        }
-        y = std::max(10.0f, y);
-        g_palettePopupRect = Gdiplus::RectF(x, y, width, height);
-        FillRound(g, g_palettePopupRect, 16.0f, Hex(kColPop, 249));
-        StrokeRound(g, g_palettePopupRect, 16.0f, Hex(kColLine, 41), 1.0f);
+        const PaletteLayout L = ComputePaletteLayout();
+        g_palettePopupRect = L.popup;
+        g_pickerWheelCx = L.center.X;
+        g_pickerWheelCy = L.center.Y;
+        g_pickerWheelR = L.radius;
+        g_pickerHueRect = L.hue;
+        g_pickerValueRect = L.value;
+        g_pickerAlphaRect = L.alpha;
+        g_paletteHexRect = L.hex;
+        g_pickerCopyRect = L.copy;
 
-        const float gridX = x + 14.0f;
-        const float gridY = y + 14.0f;
-        const float cell = 28.0f;
-        const float gap = 6.0f;
-        const Gdiplus::Color current = TargetColor();
-        for (int i = 0; i < 40; ++i) {
-            const int col = i % 8;
-            const int row = i / 8;
-            const Gdiplus::RectF cr(gridX + col * (cell + gap),
-                                    gridY + row * (cell + gap), cell, cell);
-            const int id = ID_SWATCH_FIRST + i;
-            AddHotspot(id, cr);
-            FillRound(g, cr, 7.0f, Hex(kPalette[i]));
-            const bool selected =
-                current.GetR() == ((kPalette[i] >> 16) & 0xFF) &&
-                current.GetG() == ((kPalette[i] >> 8) & 0xFF) &&
-                current.GetB() == (kPalette[i] & 0xFF);
-            if (selected) {
-                StrokeRound(g, Gdiplus::RectF(cr.X - 3.0f, cr.Y - 3.0f,
-                                              cr.Width + 6.0f, cr.Height + 6.0f),
-                            9.0f, Hex(0xFFFFFF), 2.0f);
-            } else if (Hot(id)) {
-                StrokeRound(g, Gdiplus::RectF(cr.X - 2.0f, cr.Y - 2.0f,
-                                              cr.Width + 4.0f, cr.Height + 4.0f),
-                            8.0f, Hex(kColLine, 120), 1.0f);
-            }
+        FillRound(g, L.popup, 16.0f, Hex(kColPop, 249));
+        StrokeRound(g, L.popup, 16.0f, Hex(kColLine, 41), 1.0f);
+
+        // Roda de cores (matiz pelo angulo, saturacao pelo raio; sempre no
+        // brilho maximo; o brilho e a opacidade ficam nos sliders abaixo).
+        const float wx = L.wheel.X;
+        const float wy = L.wheel.Y;
+        const float wd = L.wheel.Width;
+        const int wheelPx = std::max(
+            96, std::min(512, static_cast<int>(std::lround(wd * g_scale))));
+        EnsureWheelBitmap(wheelPx);
+        if (g_wheelBitmap) {
+            g.SetInterpolationMode(
+                Gdiplus::InterpolationModeHighQualityBicubic);
+            g.DrawImage(g_wheelBitmap.get(), wx, wy, wd, wd);
         }
-        const float divY = gridY + 5.0f * cell + 4.0f * gap + 6.0f;
-        Gdiplus::Pen div(Hex(kColLine, 23), 1.0f);
-        g.DrawLine(&div, x + 14.0f, divY, x + width - 14.0f, divY);
-        DrawTextUi(g, UiText(L"Cor personalizada"), *g_fonts.tiny,
-                   Gdiplus::RectF(x + 14.0f, divY + 8.0f, 200.0f, 14.0f),
-                   Hex(kColMuted), kTextLeft | kTextVCenter);
-        g_paletteHexRect =
-            Gdiplus::RectF(x + 14.0f, divY + 26.0f, width - 28.0f, 30.0f);
-        AddHotspot(ID_PALETTE_HEX_FIELD, g_paletteHexRect);
-        FillRound(g, g_paletteHexRect, 9.0f, Hex(kColCard2, 200));
-        StrokeRound(g, g_paletteHexRect, 9.0f,
+        {
+            Gdiplus::Pen ring(Hex(0xFFFFFF, 26), 1.0f);
+            g.DrawEllipse(&ring, wx, wy, wd, wd);
+        }
+        {
+            const float rad = g_pickH * 3.14159265f / 180.0f;
+            const float kx = L.center.X + cosf(rad) * g_pickS * L.radius;
+            const float ky = L.center.Y - sinf(rad) * g_pickS * L.radius;
+            Gdiplus::SolidBrush knobFill(Hex(0xFFFFFF));
+            Gdiplus::Pen knobEdge(Gdiplus::Color(170, 0, 0, 0), 1.6f);
+            g.FillEllipse(&knobFill, kx - 7.0f, ky - 7.0f, 14.0f, 14.0f);
+            g.DrawEllipse(&knobEdge, kx - 7.0f, ky - 7.0f, 14.0f, 14.0f);
+        }
+        AddHotspot(ID_PICKER_WHEEL, L.wheel);
+
+        auto drawThumb = [&](const Gdiplus::RectF& bar, float t) {
+            const float tx = bar.X + bar.Width * ClampF(t, 0.0f, 1.0f);
+            const float ty = bar.Y + bar.Height / 2.0f;
+            Gdiplus::SolidBrush knobFill(Hex(0xFFFFFF));
+            Gdiplus::Pen knobEdge(Gdiplus::Color(150, 0, 0, 0), 1.4f);
+            g.FillEllipse(&knobFill, tx - 8.0f, ty - 8.0f, 16.0f, 16.0f);
+            g.DrawEllipse(&knobEdge, tx - 8.0f, ty - 8.0f, 16.0f, 16.0f);
+        };
+
+        // Slider de matiz
+        {
+            Gdiplus::GraphicsPath bar;
+            AddRoundRectPath(bar, L.hue, 6.0f);
+            const Gdiplus::Color cols[7] = {
+                HsvColor(0.0f, 1.0f, 1.0f), HsvColor(60.0f, 1.0f, 1.0f),
+                HsvColor(120.0f, 1.0f, 1.0f), HsvColor(180.0f, 1.0f, 1.0f),
+                HsvColor(240.0f, 1.0f, 1.0f), HsvColor(300.0f, 1.0f, 1.0f),
+                HsvColor(360.0f, 1.0f, 1.0f)};
+            Gdiplus::REAL pos[7] = {0.0f, 1.0f / 6.0f, 2.0f / 6.0f,
+                                    3.0f / 6.0f, 4.0f / 6.0f, 5.0f / 6.0f,
+                                    1.0f};
+            Gdiplus::LinearGradientBrush grad(
+                Gdiplus::PointF(L.hue.X, L.hue.Y),
+                Gdiplus::PointF(L.hue.X + L.hue.Width, L.hue.Y),
+                HsvColor(0.0f, 1.0f, 1.0f), HsvColor(60.0f, 1.0f, 1.0f));
+            grad.SetInterpolationColors(cols, pos, 7);
+            g.FillPath(&grad, &bar);
+            drawThumb(L.hue, g_pickH / 360.0f);
+            AddHotspot(ID_PICKER_HUE,
+                       Gdiplus::RectF(L.hue.X - 6.0f, L.hue.Y - 8.0f,
+                                      L.hue.Width + 12.0f, 28.0f));
+        }
+
+        // Slider de brilho (preto -> cor atual com brilho maximo)
+        {
+            Gdiplus::GraphicsPath bar;
+            AddRoundRectPath(bar, L.value, 6.0f);
+            Gdiplus::LinearGradientBrush grad(
+                Gdiplus::PointF(L.value.X, L.value.Y),
+                Gdiplus::PointF(L.value.X + L.value.Width, L.value.Y),
+                Gdiplus::Color(255, 0, 0, 0),
+                HsvColor(g_pickH, g_pickS, 1.0f));
+            g.FillPath(&grad, &bar);
+            drawThumb(L.value, g_pickV);
+            AddHotspot(ID_PICKER_VALUE,
+                       Gdiplus::RectF(L.value.X - 6.0f, L.value.Y - 8.0f,
+                                      L.value.Width + 12.0f, 28.0f));
+        }
+
+        // Slider de opacidade (xadrez + transparente -> cor opaca)
+        {
+            Gdiplus::GraphicsPath bar;
+            AddRoundRectPath(bar, L.alpha, 6.0f);
+            const Gdiplus::GraphicsState alphaState = g.Save();
+            g.SetClip(&bar, Gdiplus::CombineModeIntersect);
+            const float sq = 8.0f;
+            for (int row = 0; row * sq < L.alpha.Height + 1.0f; ++row) {
+                for (int col = 0; col * sq < L.alpha.Width + 1.0f; ++col) {
+                    const unsigned rgb =
+                        ((row + col) % 2 == 0) ? 0x4A4A4A : 0x2E2E2E;
+                    Gdiplus::SolidBrush cb(Hex(rgb));
+                    const float cx =
+                        L.alpha.X + static_cast<float>(col) * sq;
+                    const float cy =
+                        L.alpha.Y + static_cast<float>(row) * sq;
+                    g.FillRectangle(
+                        &cb, cx, cy,
+                        std::min(sq, L.alpha.X + L.alpha.Width - cx),
+                        std::min(sq, L.alpha.Y + L.alpha.Height - cy));
+                }
+            }
+            const Gdiplus::Color opaque =
+                HsvColor(g_pickH, g_pickS, g_pickV, 1.0f);
+            const Gdiplus::Color clear(opaque.GetR(), opaque.GetG(),
+                                       opaque.GetB(), 0);
+            Gdiplus::LinearGradientBrush grad(
+                Gdiplus::PointF(L.alpha.X, L.alpha.Y),
+                Gdiplus::PointF(L.alpha.X + L.alpha.Width, L.alpha.Y), clear,
+                opaque);
+            g.FillRectangle(&grad, L.alpha);
+            g.Restore(alphaState);
+            drawThumb(L.alpha, g_pickA);
+            AddHotspot(ID_PICKER_ALPHA,
+                       Gdiplus::RectF(L.alpha.X - 6.0f, L.alpha.Y - 8.0f,
+                                      L.alpha.Width + 12.0f, 28.0f));
+        }
+
+        // Campo hex (RRGGBBAA) + botao copiar
+        AddHotspot(ID_PALETTE_HEX_FIELD, L.hex);
+        FillRound(g, L.hex, 9.0f, Hex(kColCard2, 200));
+        StrokeRound(g, L.hex, 9.0f,
                     Hot(ID_PALETTE_HEX_FIELD) ? Hex(kColLine, 70)
                                               : Hex(kColLine, 23),
                     1.0f);
-        DrawTextUi(g, ColorHex6(current), *g_fonts.value, g_paletteHexRect,
+        DrawTextUi(g, ColorHex8(PickerColor()), *g_fonts.value, L.hex,
                    Hex(0xE8EBF0), kTextCenter | kTextVCenter);
+
+        AddHotspot(ID_PALETTE_COPY, L.copy);
+        FillRound(g, L.copy, 9.0f,
+                  Hot(ID_PALETTE_COPY) ? Hex(kColLine, 30)
+                                       : Hex(kColCard2, 200));
+        StrokeRound(g, L.copy, 9.0f,
+                    Hot(ID_PALETTE_COPY) ? Hex(kColLine, 70)
+                                         : Hex(kColLine, 23),
+                    1.0f);
+        {
+            const Gdiplus::Color ic =
+                Hot(ID_PALETTE_COPY) ? Hex(0xFFFFFF) : Hex(0xE8EBF0);
+            Gdiplus::Pen pen(ic, 1.5f);
+            pen.SetLineJoin(Gdiplus::LineJoinRound);
+            Gdiplus::GraphicsPath back;
+            AddRoundRectPath(back,
+                             Gdiplus::RectF(L.copy.X + 8.0f, L.copy.Y + 7.0f,
+                                            11.0f, 13.0f), 2.5f);
+            Gdiplus::GraphicsPath front;
+            AddRoundRectPath(front,
+                             Gdiplus::RectF(L.copy.X + 13.0f, L.copy.Y + 12.0f,
+                                            11.0f, 13.0f), 2.5f);
+            g.DrawPath(&pen, &back);
+            g.DrawPath(&pen, &front);
+        }
     }
 }
 
@@ -1827,16 +2202,6 @@ void Activate(int id) {
         }
         return;
     }
-    if (id >= ID_SWATCH_FIRST && id < ID_SWATCH_LAST) {
-        const int idx = id - ID_SWATCH_FIRST;
-        if (idx >= 0 && idx < 40) {
-            UpdateTargetColor(Hex(kPalette[idx]));
-            g_paletteOpen = false;
-            ApplySettings(true);
-        }
-        return;
-    }
-
     switch (id) {
         case ID_LANG_BUTTON:
             g_langMenuOpen = !g_langMenuOpen;
@@ -1891,6 +2256,7 @@ void Activate(int id) {
             } else {
                 g_paletteOpen = true;
                 g_paletteTarget = 0;
+                SyncPickerFromTarget();
             }
             InvalidateRect(g_main, nullptr, FALSE);
             break;
@@ -1900,6 +2266,7 @@ void Activate(int id) {
             } else {
                 g_paletteOpen = true;
                 g_paletteTarget = 1;
+                SyncPickerFromTarget();
             }
             InvalidateRect(g_main, nullptr, FALSE);
             break;
@@ -1983,6 +2350,13 @@ void OnMouseMove(HWND hwnd, int px, int py, WPARAM /*buttons*/) {
     const float x = px / g_scale;
     const float y = py / g_scale;
 
+    if (g_pickerDrag != PickerDrag::None) {
+        const ULONGLONG now = NowMs();
+        if (now - g_lastSliderUpdate < 8) return;
+        g_lastSliderUpdate = now;
+        UpdatePickerFromMouse(x, y);
+        return;
+    }
     if (g_dragField >= 0) {
         const ULONGLONG now = NowMs();
         if (now - g_lastSliderUpdate < 8) return;
@@ -2032,6 +2406,38 @@ void OnMouseDown(HWND hwnd, int px, int py) {
         }
     }
 
+    auto startPicker = [&](PickerDrag drag) {
+        g_pickerDrag = drag;
+        if (g_edit) CommitEdit(true);
+        SetCapture(hwnd);
+        UpdatePickerFromMouse(x, y);
+    };
+    if (hit == ID_PICKER_WHEEL) {
+        const float dx = x - g_pickerWheelCx;
+        const float dy = y - g_pickerWheelCy;
+        if (dx * dx + dy * dy <=
+            (g_pickerWheelR + 2.0f) * (g_pickerWheelR + 2.0f)) {
+            startPicker(PickerDrag::Wheel);
+        }
+        return;
+    }
+    if (hit == ID_PICKER_HUE) {
+        startPicker(PickerDrag::Hue);
+        return;
+    }
+    if (hit == ID_PICKER_VALUE) {
+        startPicker(PickerDrag::Value);
+        return;
+    }
+    if (hit == ID_PICKER_ALPHA) {
+        startPicker(PickerDrag::Alpha);
+        return;
+    }
+    if (hit == ID_PALETTE_COPY) {
+        CopyTargetColorHex();
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
     if (hit == ID_HEX_FIELD) {
         BeginMainColorEdit();
         return;
@@ -2072,6 +2478,13 @@ void OnMouseDown(HWND hwnd, int px, int py) {
 }
 
 void OnMouseUp(HWND hwnd, int px, int py) {
+    if (g_pickerDrag != PickerDrag::None) {
+        g_pickerDrag = PickerDrag::None;
+        if (GetCapture() == hwnd) ReleaseCapture();
+        SaveSettings();
+        InvalidateRect(hwnd, nullptr, FALSE);
+        return;
+    }
     if (g_dragField >= 0) {
         const Field field = static_cast<Field>(g_dragField);
         g_dragField = -1;
@@ -2121,7 +2534,8 @@ void ApplyRoundedCorners(HWND hwnd) {
     const BOOL dark = TRUE;
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_LOCAL, &dark,
                           sizeof(dark));
-    const COLORREF border = RGB(255, 255, 255);
+    // Sem borda branca: DWMWA_COLOR_NONE remove a linha do contorno da janela.
+    const COLORREF border = 0xFFFFFFFE;  // DWMWA_COLOR_NONE
     DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR_LOCAL, &border,
                           sizeof(border));
     const DWORD build = [] {
@@ -2211,6 +2625,11 @@ LRESULT CALLBACK MainWindowProcedure(HWND hwnd, UINT message, WPARAM wParam,
             return 0;
         }
         case WM_CAPTURECHANGED:
+            if (g_pickerDrag != PickerDrag::None) {
+                g_pickerDrag = PickerDrag::None;
+                SaveSettings();
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
             if (g_dragField >= 0) {
                 g_dragField = -1;
                 SaveSettings();

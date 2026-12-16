@@ -79,9 +79,11 @@ Responsabilidades:
 
 - **Configuração**: lê/grava INI via APIs de perfil do Windows
   (`GetPrivateProfileStringW`, `GetPrivateProfileIntW`,
-  `WritePrivateProfileStringW`). Cores são salvas como `#RRGGBB`; o idioma é
-  validado contra a lista suportada (`pt-BR`, `en-US`, `es`, `fr`, `pt-PT`,
-  `zh`, `ja`). A leitura aplica limites (`dim` 0–90, `blur` 0–24 etc.).
+  `WritePrivateProfileStringW`). Cores são salvas como `#RRGGBB` (ou
+  `#RRGGBBAA` quando há transparência); o idioma é validado contra a lista
+  suportada (`pt-BR`, `en-US`, `es`, `fr`, `pt-PT`, `zh`, `ja`). A leitura
+  aplica limites (`dim` 0–90, `blur` 0–24 etc.). `DrawCrosshair` multiplica o
+  alpha da própria cor pela opacidade global (`opacity`).
 - **Perfis**: lista `profiles\*.ini` com `FindFirstFileW`/`FindNextFileW`, cria
   nomes saneados (remove `<>:"/\|?*` e caracteres de controle, faz trim e limita
   a 40 caracteres), salva/carrega/exclui perfis. `g_currentProfile` guarda o
@@ -163,20 +165,24 @@ Fluxo de `wWinMain`:
     do mouse (54 px por passo) ou arrastando a barra de rolagem à direita.
 - **Páginas** (enum `Page`):
   - **Mira**: card superior com toggle "Mira personalizada", tipo (Ponto/Cruz/
-    Imagem), seletor de cor em hex, toggle de borda, paleta e prévia ao vivo;
-    seção "Tamanho e posição" com cards **Dimensões** (tamanho, largura, altura,
-    borda) e **Aparência e posição** (opacidade, horizontal, vertical, cor da
-    borda/paleta); seção **Comportamento** com toggles "Ocultar ao mirar/atirar"
-    e "Mostrar somente no FiveM".
+    Imagem), campo de cor em hex, toggle de borda, paleta (abre o seletor de
+    cor) e prévia ao vivo; seção "Tamanho e posição" com cards **Dimensões**
+    (tamanho, largura, altura, borda) e **Aparência e posição** (opacidade,
+    horizontal, vertical, cor da borda/paleta); seção **Comportamento** com
+    toggles "Ocultar ao mirar/atirar" e "Mostrar somente no FiveM".
   - **Banner**: importar/remover wallpaper do painel, nome da imagem atual e
     sliders de escurecer/blur.
   - **Resetar**: `ResetAllSettings()` restaura a mira e o fundo aos padrões
     (preservando o idioma).
   - **Sobre**: nome, versão (`kAppVersion`), botão/link do repositório. Sem
     seção de atualizações.
-- **Popovers**: paleta de 40 cores em grade 8×5 com campo hex por alvo (mira ou
-  borda), menu de idiomas e menu de perfis; posicionados em coordenadas de
-  janela, fecham ao clicar fora e ficam acima da página.
+- **Popovers**: seletor de cor (para a mira ou para a borda) com roda de
+  cores (matiz pelo ângulo, saturação pelo raio, renderizada em bitmap ARGB),
+  sliders de matiz, brilho e opacidade (xadrez), campo hex `#RRGGBBAA` e botão
+  copiar (grava `CF_UNICODETEXT` via `OpenClipboard`/`SetClipboardData`); menu
+  de idiomas; menu de perfis. Posicionados em coordenadas de janela, fecham ao
+  clicar fora e ficam acima da página. A borda branca do DWM é removida com
+  `DWMWA_BORDER_COLOR = DWMWA_COLOR_NONE`.
 - Interação própria: cada controle se registra como *hotspot* retangular
   (`AddHotspot`, respeitando o clip do scroll), com hit-test em coordenadas
   lógicas; hover/pressed; arrastar sliders (limitado a ~120 Hz); botão de valor
@@ -297,14 +303,21 @@ Aba Sobre ──► OpenRepository() → ShellExecuteW(kRepoUrl) (somente ao cli
 
 - O app **não** faz verificação de atualizações nem conexões de rede; a aba
   **Sobre** mostra apenas a versão e o link do repositório.
-- **Instalador (fora deste repositório público)**: Inno Setup, instalação por
-  usuário em `%LOCALAPPDATA%\Programs\Ntfd Crosshair`. Instala apenas o launcher
-  UIAccess/Fullscreen como `Ntfd Crosshair.exe` (arquivo único, Core embutido);
-  não instala cópia separada sem UIAccess. Cria atalho no Menu Iniciar e atalho
-  na Área de Trabalho com a tarefa "Criar atalho na Área de Trabalho" marcada
-  por padrão (o usuário pode desmarcar), além do desinstalador. Verifica Windows
-  10/11 x64 e o Visual C++ Redistributable 2015-2022 x64 (baixa de
-  `https://aka.ms/vs/17/release/vc_redist.x64.exe` e instala se faltar).
+- **Instalador (fora deste repositório público)**: executável próprio em
+  C++/Win32/GDI+ (sem Inno Setup/NSIS), com o launcher UIAccess embutido
+  compactado em LZMS (Windows Compression API). Instala por usuário em
+  `%LOCALAPPDATA%\Programs\Ntfd Crosshair` apenas o launcher UIAccess como
+  `Ntfd Crosshair.exe` (não instala cópia separada sem UIAccess), cria atalho no
+  Menu Iniciar e atalho na Área de Trabalho com a opção "Criar atalho na Área de
+  Trabalho" marcada por padrão (pode ser desmarcada), copia a si mesmo como
+  `uninstall.exe`, grava a entrada de desinstalação em
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\NtfdCrosshair`
+  (com `EstimatedSize`) e remove restos de versões antigas (pasta `Fullscreen`,
+  `unins000.*`, Core extraído). Verifica Windows 10 1809+ x64 e o Visual C++
+  Redistributable 2015-2022 x64 (baixa de
+  `https://aka.ms/vs/17/release/vc_redist.x64.exe` via `URLDownloadToFileW` e
+  instala elevado com `ShellExecuteExW`/`runas` se faltar). Aceita instalação
+  silenciosa (`/S`) e desinstalação silenciosa (`uninstall.exe /uninstall /S`).
 - Releases e instaladores ficam no repositório privado
   `GuidedByyGod/Ntfd-Crosshair-Releases`; este repositório público contém apenas
   código e documentação.
@@ -323,9 +336,9 @@ Local: `%LOCALAPPDATA%\NotFound\NtfdCrosshair\settings.ini`
 | General | `Language` | `pt-BR` | `pt-BR`, `en-US`, `es`, `fr`, `pt-PT`, `zh`, `ja` |
 | Crosshair | `Enabled` | `1` | 0/1 |
 | Crosshair | `Type` | `1` (Cruz) | 0=Ponto, 1=Cruz, 2=Imagem |
-| Crosshair | `Color` | `#FFFFFF` | `#RRGGBB` |
+| Crosshair | `Color` | `#FFFFFF` | `#RRGGBB` ou `#RRGGBBAA` (com alpha) |
 | Crosshair | `Outline` | `0` | 0/1 |
-| Crosshair | `OutlineColor` | `#000000` | `#RRGGBB` |
+| Crosshair | `OutlineColor` | `#000000` | `#RRGGBB` ou `#RRGGBBAA` (com alpha) |
 | Crosshair | `Size` | `2.0` | 0–2 |
 | Crosshair | `Width` | `0.57` | 0–2 |
 | Crosshair | `Height` | `0.52` | 0–2 |
@@ -365,6 +378,8 @@ Não há `OpenProcess`, `ReadProcessMemory`, `WriteProcessMemory`,
   (somente leitura do estado dos botões do mouse; usado apenas quando
   `hideWhenAiming` está ligado).
 - Mensagens de mouse/teclado das próprias janelas (painel, perfis, splash).
+- `OpenClipboard`/`EmptyClipboard`/`SetClipboardData(CF_UNICODETEXT)` somente no
+  botão copiar do seletor de cor (copia o hex `#RRGGBBAA`).
 - Nenhum `SetWindowsHookEx`, `SendInput`, `keybd_event` ou `mouse_event`.
 
 ### Janelas e desenho
@@ -418,7 +433,7 @@ Não há `OpenProcess`, `ReadProcessMemory`, `WriteProcessMemory`,
 | `src/uiaccess_launcher.cpp` + manifests/rc do modo Fullscreen | Launcher elevado e artefatos do modo UIAccess não fazem parte da versão pública de leitura. |
 | `build.bat` | Script de build com compilador, bibliotecas e etapas de geração do executável. |
 | `NtfdCrosshair.rc`, `src/*.manifest`, `src/uiaccess.rc` | Recursos e manifestos de build. |
-| `installer/` (script Inno Setup), `dist/` | Gerador do instalador e instaladores gerados; não fazem parte deste repositório público. |
+| `installer/` (instalador próprio em C++), `dist/` | Gerador do instalador e instaladores gerados; não fazem parte deste repositório público. |
 | Releases e instaladores | Ficam em repositório privado separado; não são versionados neste repositório público. |
 | `assets/` (`ntfd-logo.png`, `ntfd-app.ico`, README de marca) | Assets de marca, não licenciados com o código. |
 | `build/`, `dist/` | Artefatos de compilação/distribuição; ignorados no `.gitignore`. |

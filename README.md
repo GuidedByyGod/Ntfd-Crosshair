@@ -20,8 +20,9 @@ sem hook, sem leitura de memória de outros processos e sem conexões de rede.
 
 - Mira personalizada desenhada no centro do monitor do jogo:
   **Ponto**, **Cruz** ou **Imagem** (PNG/JPG/BMP/GIF com transparência).
-- Paleta de cores da mira e da cor da borda (popover com 40 cores + campo hex),
-  tamanho, largura, altura, borda, opacidade e deslocamento horizontal/vertical.
+- Seletor de cor da mira e da cor da borda (roda de matiz/saturação, sliders de
+  brilho e opacidade, campo hex `#RRGGBBAA` e botão copiar), tamanho, largura,
+  altura, borda, opacidade e deslocamento horizontal/vertical.
 - Overlay *click-through*, sempre no topo, sem roubar foco e sem aparecer no
   Alt+Tab.
 - Opção de ocultar a mira enquanto **M1 ou M2** estiver pressionado (como a mira
@@ -48,9 +49,12 @@ sem hook, sem leitura de memória de outros processos e sem conexões de rede.
   atalho do Menu Iniciar e o atalho da Área de Trabalho (marcado por padrão no
   instalador) apontam direto para ele; não há cópia separada sem UIAccess
   instalada.
-- O app original é distribuído com instalador Windows (Inno Setup): pasta
-  própria, atalhos (Menu Iniciar e Área de Trabalho), desinstalador e
-  verificação/instalação do Visual C++ Redistributable x64 quando necessário.
+- O app original é distribuído com instalador próprio em C++/Win32/GDI+
+  (fora deste repositório): pasta própria em
+  `%LOCALAPPDATA%\Programs\Ntfd Crosshair`, atalhos no Menu Iniciar e na Área de
+  Trabalho (marcado por padrão), desinstalador e verificação/instalação do
+  Visual C++ Redistributable x64 quando necessário. Também aceita instalação
+  silenciosa (`/S`) e desinstalação silenciosa (`uninstall.exe /uninstall /S`).
 
 ## O que **não** faz
 
@@ -112,7 +116,7 @@ sem hook, sem leitura de memória de outros processos e sem conexões de rede.
 | `src/main.cpp` | Entrada `wWinMain`, DPI Per-Monitor V2, instância única, inicialização de COM/GDI+, carregamento inicial e loop de mensagens. | Sim |
 | `src/app.h` | Tipos compartilhados (`Settings`, `Fonts`, enums), constantes de tema, globais e declarações das funções. | Sim |
 | `src/app.cpp` | Leitura/gravação de INI e perfis, caminhos em `%LOCALAPPDATA%`, fontes, utilitários GDI+, `DrawCrosshair`, carregamento do logo embutido, `IsFiveMRunning`, `ApplySettings`, tabela de traduções `UiText` e `OpenRepository`. | Sim |
-| `src/main_window.cpp` | Janela principal sem moldura (900×580 lógicos), pintura com GDI+, sidebar, cabeçalho com idioma/perfis, páginas Mira/Banner/Resetar/Sobre, popovers, sliders, paleta de cores, edição inline, importação de imagens, rolagem e timers. | Sim |
+| `src/main_window.cpp` | Janela principal sem moldura (900×580 lógicos), pintura com GDI+, sidebar, cabeçalho com idioma/perfis, páginas Mira/Banner/Resetar/Sobre, popovers, sliders, seletor de cor (roda + sliders + hex), edição inline, importação de imagens, rolagem e timers. | Sim |
 | `src/dialogs.cpp` | Splash animado em janela em camadas (a janela de perfis legada permanece compilada, mas a interface atual usa o menu inline de perfis). | Sim |
 | `src/overlay.cpp` | Implementação real da janela de overlay: criação, bitmap/DIB, composição GDI+, `UpdateLayeredWindow`, posicionamento no monitor e regras de visibilidade. | **Omitido** |
 | `src/uiaccess_launcher.cpp` | Launcher elevado do modo Fullscreen/UIAccess, extração do Core embutido e início com token UIAccess. | **Omitido** |
@@ -157,6 +161,8 @@ Seções do INI:
   `Outline`, `OutlineColor`, `Size`, `Width`, `Height`, `Border`, `Opacity`,
   `OffsetX`, `OffsetY`, `ImagePath` — padrões: Cruz, `#FFFFFF`, sem contorno,
   tamanho `2.00`, largura `0.57`, altura `0.52`, borda `0`, opacidade `100%`.
+  Cores são salvas como `#RRGGBB`; quando a transparência é diferente de 100%,
+  como `#RRGGBBAA`.
 - `[Banner]`: `Wallpaper`, `Dim` (0–90, padrão 45), `Blur` (0–24 px, padrão 6)
 - O nome do perfil ativo não fica no INI principal; as alterações são gravadas
   automaticamente no arquivo do perfil ativo em `profiles\*.ini`.
