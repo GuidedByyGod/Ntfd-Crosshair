@@ -32,6 +32,7 @@ enum : int {
     ID_NAV_MIRA = 100,
     ID_NAV_BANNER,
     ID_NAV_RESET,
+    ID_NAV_SOBRE,
     ID_PROFILES = 110,
     ID_MINIMIZE,
     ID_CLOSE,
@@ -54,6 +55,9 @@ enum : int {
     ID_IMPORT_WALLPAPER = 210,
     ID_REMOVE_WALLPAPER,
     ID_RESET_DEFAULTS,
+    ID_OPEN_REPO = 214,
+    ID_CHECK_UPDATES,
+    ID_INSTALL_UPDATE,
 
     ID_SLIDER_FIRST = 240,  // + campo
     ID_VALUE_FIRST = 260,   // + campo
@@ -145,13 +149,15 @@ HBRUSH g_editBrush = nullptr;
 std::wstring g_toast;
 ULONGLONG g_toastUntil = 0;
 
-const wchar_t* const kPageTitles[] = {L"Mira", L"Banner", L"Resetar"};
+const wchar_t* const kPageTitles[] = {L"Mira", L"Banner", L"Resetar",
+                                      L"Sobre"};
 const wchar_t* const kPageSubs[] = {
     L"Personalize a mira exibida no centro da tela.",
     L"Personalize o fundo do aplicativo com uma imagem.",
     L"Restaure os valores padrão.",
+    L"Versão, atualizações e links.",
 };
-const wchar_t* const kNavLabels[] = {L"Mira", L"Banner", L"Resetar"};
+const wchar_t* const kNavLabels[] = {L"Mira", L"Banner", L"Resetar", L"Sobre"};
 
 const RowGeom kRowsLeft = {301.0f, 380.0f, 135.0f, 527.0f, 54.0f};
 const RowGeom kRowsRight = {641.0f, 720.0f, 135.0f, 867.0f, 54.0f};
@@ -533,13 +539,18 @@ void DrawNavIcon(Gdiplus::Graphics& g, int kind, const Gdiplus::RectF& r,
                                       Gdiplus::PointF(r.X + 12.5f, r.Y + 10.5f),
                                       Gdiplus::PointF(r.X + 15, r.Y + 14)};
         g.DrawLines(&pen, mountain, 5);
-    } else {  // resetar
+    } else if (kind == 2) {  // resetar
         g.DrawArc(&pen, cx - 6.5f, cy - 6.5f, 13.0f, 13.0f, -45.0f, 300.0f);
         Gdiplus::PointF arrow[] = {Gdiplus::PointF(cx + 3.5f, cy - 8.5f),
                                    Gdiplus::PointF(cx + 8.5f, cy - 6.5f),
                                    Gdiplus::PointF(cx + 4.0f, cy - 3.0f)};
         Gdiplus::SolidBrush arrowBrush(color);
         g.FillPolygon(&arrowBrush, arrow, 3);
+    } else {  // sobre
+        g.DrawEllipse(&pen, cx - 6.5f, cy - 6.5f, 13.0f, 13.0f);
+        g.DrawLine(&pen, cx, cy - 1.5f, cx, cy + 4.5f);
+        Gdiplus::SolidBrush dot(color);
+        g.FillEllipse(&dot, cx - 1.2f, cy - 5.4f, 2.4f, 2.4f);
     }
 }
 
@@ -606,7 +617,7 @@ void DrawSidebar(Gdiplus::Graphics& g) {
     DrawTextUi(g, L"by: Not Found Community", *g_fonts.logoSub,
              Gdiplus::RectF(66, 67, 175, 14), Hex(0x737A85), kTextVCenter);
 
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         const Gdiplus::RectF item(8, 122.0f + i * 45.0f, 215, 38);
         const int id = ID_NAV_MIRA + i;
         AddHotspot(id, item);
@@ -850,6 +861,93 @@ void DrawResetPage(Gdiplus::Graphics& g) {
                L"Restaurar padrões", false, true);
 }
 
+void DrawAboutPage(Gdiplus::Graphics& g) {
+    const UpdateInfo info = GetUpdateInfo();
+
+    const Gdiplus::RectF infoCard(kPageX, 124, kPageW, 142);
+    DrawCard(g, infoCard);
+    DrawTextUi(g, L"Ntfd Crosshair", *g_fonts.h2,
+               Gdiplus::RectF(301, 142, 400, 22), Hex(0xF2F4F7), kTextVCenter);
+    DrawTextUi(g, L"Overlay de mira fixa para FiveM em janela ou borderless.",
+               *g_fonts.caption, Gdiplus::RectF(301, 168, 520, 18),
+               Hex(0x8F96A1), kTextVCenter);
+    const std::wstring versionText = std::wstring(L"Versão v") + kAppVersion;
+    DrawChip(g, Gdiplus::RectF(301, 198, 128, 26), versionText);
+    DrawButton(g, ID_OPEN_REPO, Gdiplus::RectF(301, 232, 176, 30),
+               L"Abrir repositório", false, false);
+    AddHotspot(ID_OPEN_REPO, Gdiplus::RectF(493, 232, 420, 30));
+    DrawTextUi(g, kRepoUrl, *g_fonts.caption,
+               Gdiplus::RectF(493, 232, 420, 30), Hex(0x7AB8FF),
+               kTextLeft | kTextVCenter | kTextEllipsis);
+
+    const Gdiplus::RectF updateCard(kPageX, 280, kPageW, 210);
+    DrawCard(g, updateCard);
+    DrawTextUi(g, L"Atualizações", *g_fonts.h2,
+               Gdiplus::RectF(301, 298, 400, 22), Hex(0xF2F4F7), kTextVCenter);
+
+    std::wstring status;
+    Gdiplus::Color statusColor = Hex(0xE3E7EC);
+    std::wstring detail;
+    switch (info.status) {
+        case UpdateStatus::Idle:
+        case UpdateStatus::Checking:
+            status = L"Verificando atualizações...";
+            statusColor = Hex(0xAAB1BC);
+            detail = L"A verificação acontece automaticamente ao abrir o app.";
+            break;
+        case UpdateStatus::UpToDate:
+            status = std::wstring(L"Você está na versão mais recente (v") +
+                     kAppVersion + L").";
+            detail = L"O Ntfd Crosshair está atualizado.";
+            break;
+        case UpdateStatus::Available:
+            status = std::wstring(L"Nova versão v") + info.version +
+                     L" disponível.";
+            statusColor = Hex(0x7AB8FF);
+            detail = L"Baixe a nova versão para continuar recebendo melhorias.";
+            break;
+        case UpdateStatus::Downloading:
+            status = std::wstring(L"Baixando atualização v") + info.version +
+                     L"...";
+            statusColor = Hex(0xAAB1BC);
+            detail =
+                L"Aguarde enquanto o instalador é baixado e verificado.";
+            break;
+        case UpdateStatus::Ready:
+            status = std::wstring(L"Atualização v") + info.version +
+                     L" pronta para instalar.";
+            detail =
+                L"O instalador foi baixado e verificado (SHA-256). Ao instalar, o app será fechado.";
+            break;
+        case UpdateStatus::Error:
+            status = info.error.empty()
+                         ? L"Não foi possível verificar atualizações."
+                         : info.error;
+            statusColor = Hex(0xFF8A8A);
+            detail =
+                L"Tente novamente mais tarde. O app continua funcionando normalmente.";
+            break;
+        default:
+            status = L"Verificando atualizações...";
+            break;
+    }
+    DrawTextUi(g, status, *g_fonts.body, Gdiplus::RectF(301, 330, 600, 24),
+               statusColor, kTextVCenter);
+    DrawTextUi(g, detail, *g_fonts.caption,
+               Gdiplus::RectF(301, 360, 600, 38), Hex(0x8F96A1),
+               kTextVCenter | kTextWrap);
+
+    DrawButton(g, ID_CHECK_UPDATES, Gdiplus::RectF(301, 414, 174, 32),
+               L"Verificar novamente", false, false);
+    if (info.status == UpdateStatus::Ready) {
+        DrawButton(g, ID_INSTALL_UPDATE, Gdiplus::RectF(489, 414, 174, 32),
+                   L"Instalar atualização", true, false);
+    } else if (info.status == UpdateStatus::Available) {
+        DrawButton(g, ID_INSTALL_UPDATE, Gdiplus::RectF(489, 414, 174, 32),
+                   L"Baixar atualização", true, false);
+    }
+}
+
 void DrawToast(Gdiplus::Graphics& g) {
     if (g_toast.empty() || GetTickCount64() >= g_toastUntil) return;
 
@@ -962,6 +1060,7 @@ void PaintMain(HWND hwnd) {
             case kPageCrosshair: DrawMiraPage(g); break;
             case kPageBanner: DrawBannerPage(g); break;
             case kPageReset: DrawResetPage(g); break;
+            case kPageAbout: DrawAboutPage(g); break;
             default: break;
         }
 
@@ -1156,7 +1255,7 @@ void ImportCrosshairImage() {
 }
 
 void Activate(int id) {
-    if (id >= ID_NAV_MIRA && id <= ID_NAV_RESET) {
+    if (id >= ID_NAV_MIRA && id <= ID_NAV_SOBRE) {
         g_paletteOpen = false;
         g_page = id - ID_NAV_MIRA;
         InvalidateRect(g_main, nullptr, FALSE);
@@ -1263,6 +1362,15 @@ void Activate(int id) {
             g_paletteOpen = false;
             ResetAllSettings();
             ShowToastImpl(L"Configurações restauradas.");
+            break;
+        case ID_OPEN_REPO:
+            OpenRepository();
+            break;
+        case ID_CHECK_UPDATES:
+            StartUpdateCheck();
+            break;
+        case ID_INSTALL_UPDATE:
+            InstallDownloadedUpdate();
             break;
         default:
             break;
@@ -1497,6 +1605,10 @@ LRESULT CALLBACK MainWindowProcedure(HWND hwnd, UINT message, WPARAM wParam,
             SetBkColor(dc, RGB(15, 17, 20));
             return reinterpret_cast<LRESULT>(g_editBrush);
         }
+
+        case kMsgUpdateChanged:
+            if (!g_animating) InvalidateRect(hwnd, nullptr, FALSE);
+            return 0;
 
         case WM_TIMER:
             if (wParam == kTimerMouse) {

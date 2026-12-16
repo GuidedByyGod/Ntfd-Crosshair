@@ -5,12 +5,21 @@
 
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <shellapi.h>
 #include <tlhelp32.h>
+#include <winhttp.h>
+#include <bcrypt.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwctype>
+#include <iterator>
+#include <mutex>
+#include <thread>
 
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "shell32.lib")
@@ -18,6 +27,8 @@
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
+#pragma comment(lib, "winhttp.lib")
+#pragma comment(lib, "bcrypt.lib")
 
 namespace {
 
@@ -717,4 +728,438 @@ bool IsFiveMRunning() {
     }
     CloseHandle(snap);
     return found;
+}
+
+// ---------------------------------------------------------------- atualizações
+
+namespace {
+
+std::mutex g_updateMutex;
+UpdateInfo g_updateInfo;
+std::atomic<bool> g_updateCheckRunning{false};
+
+void PublishUpdateInfo(const UpdateInfo& info) {
+    {
+        std::lock_guard<std::mutex> lock(g_updateMutex);
+        g_updateInfo = info;
+    }
+    if (g_main) PostMessageW(g_main, kMsgUpdateChanged, 0, 0);
+}
+
+bool HttpGet(const std::wstring& url, std::string& out, size_t maxBytes) {
+    out.clear();
+
+    URL_COMPONENTS parts{};
+    parts.dwStructSize = sizeof(parts);
+    wchar_t host[256] = {};
+    wchar_t path[2048] = {};
+    parts.lpszHostName = host;
+    parts.dwHostNameLength = static_cast<DWORD>(std::size(host));
+    parts.lpszUrlPath = path;
+    parts.dwUrlPathLength = static_cast<DWORD>(std::size(path));
+    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts)) return false;
+
+    const std::wstring userAgent = std::wstring(L"NtfdCrosshair/") +
+                                   kAppVersion;
+    HINTERNET session = WinHttpOpen(
+        userAgent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!session) {
+        session = WinHttpOpen(
+            userAgent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    }
+    if (!session) return false;
+    WinHttpSetTimeouts(session, 5000, 5000, 10000, 10000);
+
+    bool ok = false;
+    HINTERNET conn = WinHttpConnect(session, host, parts.nPort, 0);
+    if (conn) {
+        const DWORD flags = parts.nScheme == INTERNET_SCHEME_HTTPS
+                                ? WINHTTP_FLAG_SECURE
+                                : 0;
+        const wchar_t* reqPath = path[0] ? path : L"/";
+        HINTERNET req = WinHttpOpenRequest(
+            conn, L"GET", reqPath, nullptr, WINHTTP_NO_REFERER,
+            WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+        if (req) {
+            const std::wstring headers =
+                std::wstring(L"User-Agent: ") + userAgent +
+                L"\r\nAccept: application/json, */*\r\n";
+            WinHttpAddRequestHeaders(
+                req, headers.c_str(), static_cast<DWORD>(-1),
+                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
+
+            if (WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
+                                   WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
+                WinHttpReceiveResponse(req, nullptr)) {
+                DWORD status = 0;
+                DWORD statusSize = sizeof(status);
+                if (WinHttpQueryHeaders(
+                        req,
+                        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
+                        WINHTTP_NO_HEADER_INDEX) &&
+                    status == 200) {
+                    ok = true;
+                    char buffer[8192];
+                    for (;;) {
+                        DWORD got = 0;
+                        if (!WinHttpReadData(req, buffer,
+                                             static_cast<DWORD>(sizeof(buffer)),
+                                             &got)) {
+                            ok = false;
+                            break;
+                        }
+                        if (got == 0) break;
+                        if (out.size() + got > maxBytes) {
+                            ok = false;
+                            break;
+                        }
+                        out.append(buffer, got);
+                    }
+                }
+            }
+            WinHttpCloseHandle(req);
+        }
+        WinHttpCloseHandle(conn);
+    }
+    WinHttpCloseHandle(session);
+    return ok;
+}
+
+bool JsonGetString(const std::string& json, const char* key,
+                   std::wstring& out) {
+    out.clear();
+    const std::string pattern = std::string("\"") + key + "\"";
+    size_t pos = json.find(pattern);
+    if (pos == std::string::npos) return false;
+    pos = json.find(':', pos + pattern.size());
+    if (pos == std::string::npos) return false;
+    ++pos;
+    while (pos < json.size() &&
+           (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' ||
+            json[pos] == '\n')) {
+        ++pos;
+    }
+    if (pos >= json.size() || json[pos] != '"') return false;
+    ++pos;
+
+    std::string value;
+    while (pos < json.size()) {
+        char ch = json[pos++];
+        if (ch == '"') break;
+        if (ch != '\\') {
+            value.push_back(ch);
+            continue;
+        }
+        if (pos >= json.size()) return false;
+        const char esc = json[pos++];
+        switch (esc) {
+            case '"': value.push_back('"'); break;
+            case '\\': value.push_back('\\'); break;
+            case '/': value.push_back('/'); break;
+            case 'b': value.push_back('\b'); break;
+            case 'f': value.push_back('\f'); break;
+            case 'n': value.push_back('\n'); break;
+            case 'r': value.push_back('\r'); break;
+            case 't': value.push_back('\t'); break;
+            case 'u': {
+                if (pos + 4 > json.size()) return false;
+                unsigned cp = 0;
+                for (int i = 0; i < 4; ++i) {
+                    const char h = json[pos + i];
+                    cp <<= 4;
+                    if (h >= '0' && h <= '9')
+                        cp |= static_cast<unsigned>(h - '0');
+                    else if (h >= 'a' && h <= 'f')
+                        cp |= static_cast<unsigned>(h - 'a' + 10);
+                    else if (h >= 'A' && h <= 'F')
+                        cp |= static_cast<unsigned>(h - 'A' + 10);
+                    else
+                        return false;
+                }
+                pos += 4;
+                if (cp < 0x80) {
+                    value.push_back(static_cast<char>(cp));
+                } else if (cp < 0x800) {
+                    value.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+                    value.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                } else {
+                    value.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+                    value.push_back(
+                        static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                    value.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                }
+                break;
+            }
+            default: value.push_back(esc); break;
+        }
+    }
+
+    if (value.empty()) return true;
+    const int needed = MultiByteToWideChar(
+        CP_UTF8, 0, value.c_str(), static_cast<int>(value.size()), nullptr, 0);
+    if (needed <= 0) return false;
+    out.resize(static_cast<size_t>(needed));
+    MultiByteToWideChar(CP_UTF8, 0, value.c_str(),
+                        static_cast<int>(value.size()), out.data(), needed);
+    return true;
+}
+
+bool ParseVersion(const std::wstring& text, int out[3]) {
+    out[0] = out[1] = out[2] = 0;
+    const wchar_t* p = text.c_str();
+    while (*p == L' ' || *p == L'\t' || *p == L'v' || *p == L'V') ++p;
+    for (int part = 0; part < 3; ++part) {
+        if (*p < L'0' || *p > L'9') return part > 0;
+        wchar_t* end = nullptr;
+        const long value = wcstol(p, &end, 10);
+        if (end == p) return part > 0;
+        out[part] = static_cast<int>(value);
+        p = end;
+        if (part < 2) {
+            if (*p != L'.') return part > 0;
+            ++p;
+        }
+    }
+    return true;
+}
+
+bool IsRemoteVersionNewer(const std::wstring& remote) {
+    int a[3] = {};
+    int b[3] = {};
+    if (!ParseVersion(remote, a)) return false;
+    ParseVersion(kAppVersion, b);
+    for (int i = 0; i < 3; ++i) {
+        if (a[i] != b[i]) return a[i] > b[i];
+    }
+    return false;
+}
+
+std::wstring Sha256Hex(const std::string& data) {
+    BCRYPT_ALG_HANDLE alg = nullptr;
+    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) !=
+        0) {
+        return L"";
+    }
+
+    DWORD objectLength = 0;
+    DWORD resultLength = 0;
+    bool ok = BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH,
+                                reinterpret_cast<PUCHAR>(&objectLength),
+                                sizeof(objectLength), &resultLength, 0) == 0;
+    std::vector<BYTE> object(objectLength);
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    if (ok) {
+        ok = BCryptCreateHash(alg, &hash, object.data(), objectLength, nullptr,
+                              0, 0) == 0;
+    }
+    if (ok) {
+        size_t offset = 0;
+        while (offset < data.size()) {
+            const size_t remaining = data.size() - offset;
+            const ULONG chunk = static_cast<ULONG>(
+                (std::min)(remaining, static_cast<size_t>(0x7FFFFFFF)));
+            if (BCryptHashData(hash,
+                               reinterpret_cast<PUCHAR>(
+                                   const_cast<char*>(data.data() + offset)),
+                               chunk, 0) != 0) {
+                ok = false;
+                break;
+            }
+            offset += chunk;
+        }
+    }
+
+    BYTE digest[32] = {};
+    if (ok) {
+        ok = BCryptFinishHash(hash, digest, sizeof(digest), 0) == 0;
+    }
+    if (hash) BCryptDestroyHash(hash);
+    BCryptCloseAlgorithmProvider(alg, 0);
+    if (!ok) return L"";
+
+    wchar_t hex[65] = {};
+    for (int i = 0; i < 32; ++i) {
+        swprintf_s(hex + i * 2, 3, L"%02x", digest[i]);
+    }
+    return hex;
+}
+
+std::wstring SafeFileToken(const std::wstring& text) {
+    std::wstring out;
+    for (wchar_t ch : text) {
+        const bool ok = (ch >= L'0' && ch <= L'9') ||
+                        (ch >= L'a' && ch <= L'z') ||
+                        (ch >= L'A' && ch <= L'Z') || ch == L'.' ||
+                        ch == L'-' || ch == L'_';
+        out.push_back(ok ? ch : L'_');
+    }
+    if (out.empty()) out = L"update";
+    return out;
+}
+
+std::wstring UpdatesDir() {
+    const std::wstring base = AppDataDir();
+    const std::wstring dir = base + L"\\NotFound\\NtfdCrosshair\\updates";
+    CreateDirectoryW((base + L"\\NotFound").c_str(), nullptr);
+    CreateDirectoryW((base + L"\\NotFound\\NtfdCrosshair").c_str(), nullptr);
+    CreateDirectoryW(dir.c_str(), nullptr);
+    return dir;
+}
+
+bool WriteBytesToFile(const std::wstring& path, const std::string& bytes) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    size_t offset = 0;
+    bool ok = true;
+    while (offset < bytes.size()) {
+        const DWORD chunk = static_cast<DWORD>(
+            (std::min)(bytes.size() - offset, static_cast<size_t>(0x7FFFFFFF)));
+        DWORD written = 0;
+        if (!WriteFile(file, bytes.data() + offset, chunk, &written, nullptr) ||
+            written != chunk) {
+            ok = false;
+            break;
+        }
+        offset += written;
+    }
+    CloseHandle(file);
+    if (!ok) DeleteFileW(path.c_str());
+    return ok;
+}
+
+void RunUpdateCheck() {
+    UpdateInfo info;
+    info.status = UpdateStatus::Checking;
+
+    std::string manifest;
+    if (!HttpGet(kUpdateManifestUrl, manifest, 512 * 1024)) {
+        info.status = UpdateStatus::Error;
+        info.error = L"Não foi possível conectar ao servidor de atualizações.";
+        PublishUpdateInfo(info);
+        g_updateCheckRunning.store(false);
+        return;
+    }
+
+    std::wstring remoteVersion;
+    if (!JsonGetString(manifest, "version", remoteVersion) ||
+        remoteVersion.empty()) {
+        info.status = UpdateStatus::Error;
+        info.error = L"Resposta de atualização inválida.";
+        PublishUpdateInfo(info);
+        g_updateCheckRunning.store(false);
+        return;
+    }
+
+    std::wstring url;
+    std::wstring sha256;
+    std::wstring notes;
+    JsonGetString(manifest, "url", url);
+    JsonGetString(manifest, "sha256", sha256);
+    JsonGetString(manifest, "notes", notes);
+
+    info.version = remoteVersion;
+    info.downloadUrl = url;
+    info.notes = notes;
+
+    if (!IsRemoteVersionNewer(remoteVersion)) {
+        info.status = UpdateStatus::UpToDate;
+        PublishUpdateInfo(info);
+        g_updateCheckRunning.store(false);
+        return;
+    }
+
+    if (url.empty() || sha256.empty()) {
+        info.status = UpdateStatus::Available;
+        if (info.error.empty() && info.downloadUrl.empty()) {
+            info.downloadUrl = kRepoUrl;
+        }
+        PublishUpdateInfo(info);
+        g_updateCheckRunning.store(false);
+        return;
+    }
+
+    info.status = UpdateStatus::Downloading;
+    PublishUpdateInfo(info);
+
+    std::string installer;
+    if (!HttpGet(url, installer, 200 * 1024 * 1024)) {
+        info.status = UpdateStatus::Error;
+        info.error = L"Falha ao baixar a atualização.";
+        PublishUpdateInfo(info);
+        g_updateCheckRunning.store(false);
+        return;
+    }
+
+    const std::wstring actualHash = Sha256Hex(installer);
+    std::wstring expectedHash = sha256;
+    std::transform(expectedHash.begin(), expectedHash.end(),
+                   expectedHash.begin(),
+                   [](wchar_t ch) { return static_cast<wchar_t>(towlower(ch)); });
+    if (actualHash.empty() || actualHash != expectedHash) {
+        info.status = UpdateStatus::Error;
+        info.error = L"O arquivo de atualização não passou na verificação.";
+        PublishUpdateInfo(info);
+        g_updateCheckRunning.store(false);
+        return;
+    }
+
+    const std::wstring dir = UpdatesDir();
+    const std::wstring path =
+        dir + L"\\Ntfd-Crosshair-Setup-" + SafeFileToken(remoteVersion) +
+        L".exe";
+    if (!WriteBytesToFile(path, installer)) {
+        info.status = UpdateStatus::Error;
+        info.error = L"Não foi possível salvar o instalador da atualização.";
+        PublishUpdateInfo(info);
+        g_updateCheckRunning.store(false);
+        return;
+    }
+
+    info.installerPath = path;
+    info.status = UpdateStatus::Ready;
+    PublishUpdateInfo(info);
+    g_updateCheckRunning.store(false);
+}
+
+}  // namespace
+
+void StartUpdateCheck() {
+    bool expected = false;
+    if (!g_updateCheckRunning.compare_exchange_strong(expected, true)) return;
+
+    {
+        std::lock_guard<std::mutex> lock(g_updateMutex);
+        g_updateInfo = UpdateInfo{};
+        g_updateInfo.status = UpdateStatus::Checking;
+    }
+    if (g_main) PostMessageW(g_main, kMsgUpdateChanged, 0, 0);
+
+    std::thread(RunUpdateCheck).detach();
+}
+
+UpdateInfo GetUpdateInfo() {
+    std::lock_guard<std::mutex> lock(g_updateMutex);
+    return g_updateInfo;
+}
+
+void OpenRepository() {
+    ShellExecuteW(nullptr, L"open", kRepoUrl, nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+void InstallDownloadedUpdate() {
+    const UpdateInfo info = GetUpdateInfo();
+    if (info.status == UpdateStatus::Ready && FileExists(info.installerPath)) {
+        ShellExecuteW(nullptr, L"open", info.installerPath.c_str(),
+                      L"/CLOSEAPPLICATIONS /RESTARTAPPLICATIONS", nullptr,
+                      SW_SHOWNORMAL);
+        if (g_main) PostMessageW(g_main, WM_CLOSE, 0, 0);
+    } else if (info.status == UpdateStatus::Available &&
+               !info.downloadUrl.empty()) {
+        ShellExecuteW(nullptr, L"open", info.downloadUrl.c_str(), nullptr,
+                      nullptr, SW_SHOWNORMAL);
+    }
 }

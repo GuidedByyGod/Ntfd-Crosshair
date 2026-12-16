@@ -1,8 +1,9 @@
 // Ntfd Crosshair — app nativo Win32 + GDI+.
 //
 // Recriação independente da experiência de um overlay de mira com painel de
-// configurações. Sem injeção, sem hook, sem rede: é uma janela em camadas
-// desenhada por cima do desktop (funciona em janela/borderless).
+// configurações. Sem injeção, sem hook, sem leitura de memória: é uma janela em
+// camadas desenhada por cima do desktop (funciona em janela/borderless).
+// A única conexão de rede é a verificação automática de atualizações via HTTPS.
 //
 // Este arquivo concentra tipos e declarações compartilhadas.
 
@@ -31,7 +32,11 @@
 // ---------------------------------------------------------------- constantes
 
 constexpr wchar_t kAppName[] = L"Ntfd Crosshair";
-constexpr wchar_t kAppVersion[] = L"1.0.0";
+constexpr wchar_t kAppVersion[] = L"1.1.0";
+constexpr wchar_t kRepoUrl[] =
+    L"https://github.com/GuidedByyGod/Ntfd-Crosshair";
+constexpr wchar_t kUpdateManifestUrl[] =
+    L"https://raw.githubusercontent.com/GuidedByyGod/Ntfd-Crosshair/main/version.json";
 constexpr wchar_t kMainClass[] = L"NtfdCrosshair.Main";
 constexpr wchar_t kSplashClass[] = L"NtfdCrosshair.Splash";
 constexpr wchar_t kProfilesClass[] = L"NtfdCrosshair.Profiles";
@@ -43,6 +48,7 @@ constexpr UINT kTimerWorld = 1;
 constexpr UINT kTimerSplash = 2;
 constexpr UINT kTimerMouse = 3;
 constexpr UINT kMsgSplashDone = WM_APP + 1;
+constexpr UINT kMsgUpdateChanged = WM_APP + 2;
 
 enum CrosshairType : int {
     kTypeDot = 0,
@@ -54,6 +60,26 @@ enum Page : int {
     kPageCrosshair = 0,
     kPageBanner = 1,
     kPageReset = 2,
+    kPageAbout = 3,
+};
+
+enum class UpdateStatus : int {
+    Idle = 0,
+    Checking,
+    UpToDate,
+    Available,
+    Downloading,
+    Ready,
+    Error,
+};
+
+struct UpdateInfo {
+    UpdateStatus status = UpdateStatus::Idle;
+    std::wstring version;
+    std::wstring notes;
+    std::wstring downloadUrl;
+    std::wstring installerPath;
+    std::wstring error;
 };
 
 // Cores fixas do tema (RGB sem alpha).
@@ -206,6 +232,13 @@ bool DeleteProfile(const std::wstring& name);
 // ---------------------------------------------------------------- sistema
 
 bool IsFiveMRunning();
+
+// ---------------------------------------------------------------- atualizações
+
+void StartUpdateCheck();
+UpdateInfo GetUpdateInfo();
+void InstallDownloadedUpdate();
+void OpenRepository();
 
 // ---------------------------------------------------------------- overlay
 
