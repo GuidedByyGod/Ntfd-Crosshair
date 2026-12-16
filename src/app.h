@@ -36,7 +36,7 @@ constexpr wchar_t kAppVersion[] = L"1.1.0";
 constexpr wchar_t kRepoUrl[] =
     L"https://github.com/GuidedByyGod/Ntfd-Crosshair";
 constexpr wchar_t kUpdateManifestUrl[] =
-    L"https://raw.githubusercontent.com/GuidedByyGod/Ntfd-Crosshair/main/version.json";
+    L"https://raw.githubusercontent.com/GuidedByyGod/Ntfd-Crosshair-Releases/main/version.json";
 constexpr wchar_t kMainClass[] = L"NtfdCrosshair.Main";
 constexpr wchar_t kSplashClass[] = L"NtfdCrosshair.Splash";
 constexpr wchar_t kProfilesClass[] = L"NtfdCrosshair.Profiles";

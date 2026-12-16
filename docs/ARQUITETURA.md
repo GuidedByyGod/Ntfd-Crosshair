@@ -19,7 +19,8 @@ principais:
 Não há injeção de DLL, hooks, threads remotas, leitura/escrita de memória de
 outros processos, captura de tela ou registro do Windows. A única conexão de
 rede é a verificação automática de atualizações via HTTPS (manifesto
-`version.json` no GitHub e, quando há versão nova, o instalador). A detecção do
+`version.json` (em repositório privado de releases) e, quando há versão nova, o
+instalador. A detecção do
 FiveM é somente leitura da lista de processos.
 
 ### Modos de execução
@@ -275,8 +276,9 @@ StartUpdateCheck (thread) ──► GET HTTPS version.json (WinHTTP)
 
 ## 3.1. Atualização automática e instalador
 
-- **Manifesto**: `version.json` na raiz do repositório, com `version`, `url`,
-  `sha256` e `notes`. O app faz a verificação automaticamente ao abrir.
+- **Manifesto**: `version.json` no repositório privado de releases, com
+  `version`, `url`, `sha256` e `notes`. O app faz a verificação automaticamente
+  ao abrir.
 - **Fluxo**: se a versão remota for maior e houver `url` + `sha256`, baixa o
   instalador, valida o SHA-256 e deixa pronto para instalar na aba **Sobre**.
   Se só houver versão maior sem URL, mostra "nova versão disponível" e o botão
@@ -394,6 +396,7 @@ Não há `OpenProcess`, `ReadProcessMemory`, `WriteProcessMemory`,
 | `build.bat` | Script de build com compilador, bibliotecas e etapas de geração do executável. |
 | `NtfdCrosshair.rc`, `src/*.manifest`, `src/uiaccess.rc` | Recursos e manifestos de build. |
 | `installer/` (script Inno Setup), `dist/` | Gerador do instalador e instaladores gerados; não fazem parte deste repositório público. |
+| `version.json`, releases/instaladores | Ficam em repositório privado separado; não são versionados neste repositório público. |
 | `assets/` (`ntfd-logo.png`, `ntfd-app.ico`, README de marca) | Assets de marca, não licenciados com o código. |
 | `build/`, `dist/` | Artefatos de compilação/distribuição; ignorados no `.gitignore`. |
 
@@ -418,7 +421,8 @@ comportamento do app.
 - **Sem persistência de imagens**: o INI guarda apenas o caminho local; os
   arquivos originais ficam onde o usuário escolheu.
 - **Sem telemetria**. A única rede é a verificação automática de atualizações
-  via HTTPS no GitHub e o download do instalador quando houver versão nova.
+  via HTTPS no repositório privado de releases e o download do instalador quando
+  houver versão nova (acesso ao GitHub privado exige autenticação/token).
 - **Não compilável por design**: a ausência de `overlay.cpp` e dos arquivos de
   build/recursos é intencional.
 

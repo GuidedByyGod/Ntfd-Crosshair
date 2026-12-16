@@ -20,3 +20,5 @@
 
 # Instalador local (não publicado neste repositório)
 /installer/
+/version.json
+/private-releases/

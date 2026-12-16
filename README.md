@@ -13,6 +13,9 @@ a verificação automática de atualizações via HTTPS.
 > O uso do código é regido por [LICENSE.md](LICENSE.md): permitido ler e
 > estudar; **não** é permitido compilar, redistribuir ou vender sem autorização.
 > Documentação técnica detalhada: [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
+>
+> **Instaladores, releases e manifesto de atualização ficam em repositório
+> privado separado.** Este repositório público contém apenas código/documentação.
 
 ## O que faz
 
@@ -48,8 +51,9 @@ a verificação automática de atualizações via HTTPS.
   (`SendInput`). A única leitura global é o estado dos botões M1/M2
   (`GetAsyncKeyState`), usada apenas para a opção "ocultar ao mirar/atirar".
 - Não acessa a internet para navegação, telemetria ou coleta: a única conexão é
-  um GET HTTPS ao manifesto `version.json` no GitHub para verificar atualizações
-  e, se houver versão nova, o download do instalador pelo link informado.
+  um GET HTTPS ao manifesto `version.json` (em repositório privado de releases)
+  para verificar atualizações e, se houver versão nova, o download do instalador
+  pelo link informado.
 - Não escreve no Registro do Windows; a configuração fica em arquivos INI.
 - Não é cheat: é uma janela em camadas desenhada sobre o desktop. Não move a
   mira, não trava em alvo e não interage com o jogo.
@@ -168,7 +172,6 @@ compilável nem contém binários.
 .
 ├── LICENSE.md
 ├── README.md
-├── version.json
 ├── docs/
 │   └── ARQUITETURA.md
 └── src/
@@ -179,8 +182,8 @@ compilável nem contém binários.
     └── dialogs.cpp
 ```
 
-O `version.json` é o manifesto lido pelo app para a verificação automática de
-atualizações (`version`, `url`, `sha256`, `notes`).
+O `version.json`, os instaladores e as releases ficam em repositório privado
+separado; não são versionados neste repositório público.
 
 ## Limitações (do app original)
 
