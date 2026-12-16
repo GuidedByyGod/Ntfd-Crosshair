@@ -17,7 +17,9 @@ principais:
    desenha apenas a mira no centro do monitor do jogo.
 
 Não há injeção de DLL, hooks, threads remotas, leitura/escrita de memória de
-outros processos, captura de tela, rede ou registro do Windows. A detecção do
+outros processos, captura de tela ou registro do Windows. A única conexão de
+rede é a verificação automática de atualizações via HTTPS (manifesto
+`version.json` no GitHub e, quando há versão nova, o instalador). A detecção do
 FiveM é somente leitura da lista de processos.
 
 ### Modos de execução
@@ -52,9 +54,12 @@ Define:
   `NtfdCrosshair.Main`, `NtfdCrosshair.Splash`, `NtfdCrosshair.Profiles`.
 - Dimensões lógicas do painel (`kWinW = 1010`, `kWinH = 648`), timers
   (`kTimerWorld = 1` a cada 500 ms, `kTimerMouse = 3` a cada 16 ms,
-  `kTimerSplash = 2`) e `kMsgSplashDone = WM_APP + 1`.
+  `kTimerSplash = 2`), `kMsgSplashDone = WM_APP + 1` e
+  `kMsgUpdateChanged = WM_APP + 2`.
 - Enums `CrosshairType` (`kTypeDot = 0`, `kTypeCross = 1`, `kTypeImage = 2`) e
-  `Page` (`Mira`, `Banner`, `Resetar`).
+  `Page` (`Mira`, `Banner`, `Resetar`, `Sobre`).
+- Constantes de atualização: `kAppVersion`, `kRepoUrl`, `kUpdateManifestUrl`,
+  `UpdateStatus` e `UpdateInfo`.
 - Tema de cores fixo (`namespace Rgb`).
 - Estrutura `Settings`: flags de comportamento, dados da mira (tipo, cor, borda,
   contorno, tamanho, largura, altura, opacidade, offsets, caminho da imagem) e
@@ -104,6 +109,14 @@ Responsabilidades:
   (`CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)`), percorre com
   `Process32FirstW`/`Process32NextW`, converte o nome para minúsculas e procura
   a substring `fivem`. Não abre o processo nem lê memória.
+- **Atualizações**: `StartUpdateCheck()` dispara uma thread que faz GET HTTPS via
+  WinHTTP do `version.json`, compara a versão com `kAppVersion` (semântica
+  `major.minor.patch`), baixa o instalador indicado, confere o SHA-256 com
+  BCrypt e salva em `%LOCALAPPDATA%\NotFound\NtfdCrosshair\updates`. O estado
+  fica em `g_updateInfo` (protegido por mutex) e a UI é notificada por
+  `PostMessageW(kMsgUpdateChanged)`. `InstallDownloadedUpdate()` executa o
+  instalador baixado e fecha o app; `OpenRepository()` abre `kRepoUrl` no
+  navegador via `ShellExecuteW`.
 
 ### `main.cpp` — bootstrap
 
@@ -115,7 +128,8 @@ Fluxo de `wWinMain`:
    restaura e foca a janela principal existente.
 3. `CoInitializeEx(COINIT_APARTMENTTHREADED)` e `GdiplusStartup`.
 4. `LoadSettings()`, `CreateFonts()`, `LoadBrandAssets()`, `CreateMainWindow()`.
-5. `CreateOverlayWindow()`.
+5. `CreateOverlayWindow()` e `StartUpdateCheck()` (verificação automática de
+   atualizações).
 6. Se `introAnimation` estiver ligado, `PlayIntro()` (splash em janela em
    camadas); senão mostra a janela principal e chama `UpdateOverlayNow()`.
 7. Loop `GetMessageW`/`TranslateMessage`/`DispatchMessageW` até a janela ser
@@ -139,6 +153,9 @@ Fluxo de `wWinMain`:
     toggles de comportamento.
   - **Banner**: importar/remover wallpaper do fundo do painel.
   - **Resetar**: `ResetAllSettings()` restaura tudo aos padrões.
+  - **Sobre**: nome e versão (`kAppVersion`), link/botão do repositório,
+    status da atualização automática e botões para verificar novamente ou
+    instalar/baixar uma atualização quando disponível.
 - Interação própria: cada controle se registra como *hotspot* retangular
   (`AddHotspot`), com hit-test em coordenadas lógicas; hover/pressed; arrastar
   sliders (limitado a ~120 Hz); botão de valor abre um `EDIT` filho temporário
@@ -155,6 +172,8 @@ Fluxo de `wWinMain`:
     expirados.
 - `WM_CLOSE` salva configurações; `WM_DESTROY` mata timers, fecha perfis,
   destrói o overlay (`DestroyOverlayWindow`) e posta `WM_QUIT`.
+- `kMsgUpdateChanged` (custom `WM_APP + 2`) apenas invalida o painel para
+  mostrar o novo estado da atualização.
 - `WM_DPICHANGED` atualiza escala e tamanho da janela.
 
 ### `dialogs.cpp` — splash e perfis
@@ -247,7 +266,25 @@ Timer 16 ms ──► RefreshOverlayVisibility()
 Timer 500 ms ──► IsFiveMRunning()
                   └── CreateToolhelp32Snapshot → nomes de processos com "fivem"
                   └── atualiza g_fiveMRunning → RefreshOverlayVisibility()
+
+StartUpdateCheck (thread) ──► GET HTTPS version.json (WinHTTP)
+                  ├── compara com kAppVersion
+                  ├── se nova: baixa instalador + verifica SHA-256 (BCrypt)
+                  └── salva em updates\ e notifica kMsgUpdateChanged
 ```
+
+## 3.1. Atualização automática e instalador
+
+- **Manifesto**: `version.json` na raiz do repositório, com `version`, `url`,
+  `sha256` e `notes`. O app faz a verificação automaticamente ao abrir.
+- **Fluxo**: se a versão remota for maior e houver `url` + `sha256`, baixa o
+  instalador, valida o SHA-256 e deixa pronto para instalar na aba **Sobre**.
+  Se só houver versão maior sem URL, mostra "nova versão disponível" e o botão
+  abre o link.
+- **Instalador (fora deste repositório público)**: Inno Setup, instalação por
+  usuário em `%LOCALAPPDATA%\Programs\Ntfd Crosshair`, com atalhos, desinstalador
+  e verificação do Visual C++ Redistributable 2015-2022 x64 (baixa e instala se
+  faltar) e checagem de Windows 10/11 x64.
 
 ## 4. Dados persistidos
 
@@ -338,8 +375,15 @@ Não há `OpenProcess`, `ReadProcessMemory`, `WriteProcessMemory`,
 
 ### Rede e Registro
 
-- Nenhuma API de rede (sem Winsock, WinHTTP, WinINet, sockets ou URLs).
-- Nenhuma API de Registro.
+- `WinHttpOpen`, `WinHttpConnect`, `WinHttpOpenRequest`, `WinHttpSendRequest`,
+  `WinHttpReceiveResponse`, `WinHttpReadData`, `WinHttpSetTimeouts` para GET
+  HTTPS do `version.json` (e do instalador quando há versão nova).
+- `BCryptOpenAlgorithmProvider`, `BCryptHashData`, `BCryptFinishHash` para o
+  SHA-256 do instalador baixado.
+- `ShellExecuteW` para abrir o repositório no navegador e executar o instalador
+  baixado.
+- Nenhuma API de Registro no app (o instalador registra a desinstalação).
+- Sem telemetria, analytics ou envio de dados de uso.
 
 ## 6. O que foi omitido
 
@@ -372,7 +416,8 @@ comportamento do app.
   real o app original usa o modo UIAccess/banda 2 (não incluído aqui).
 - **Sem persistência de imagens**: o INI guarda apenas o caminho local; os
   arquivos originais ficam onde o usuário escolheu.
-- **Sem telemetria, rede ou auto-update**.
+- **Sem telemetria**. A única rede é a verificação automática de atualizações
+  via HTTPS no GitHub e o download do instalador quando houver versão nova.
 - **Não compilável por design**: a ausência de `overlay.cpp` e dos arquivos de
   build/recursos é intencional.
 

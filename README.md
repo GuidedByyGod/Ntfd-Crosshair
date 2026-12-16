@@ -2,7 +2,8 @@
 
 Overlay de mira fixa para Windows, pensado para FiveM/GTA V em modo **janela ou
 borderless**. Aplicativo nativo em **C++20 + Win32 + GDI+** — sem injeção de DLL,
-sem hook, sem leitura de memória de outros processos e sem rede.
+sem hook, sem leitura de memória de outros processos. A única conexão de rede é
+a verificação automática de atualizações via HTTPS.
 
 > **Repositório de arquitetura — source-available, não compilável por design.**
 > Este repositório público existe para documentar a arquitetura do app, o que
@@ -25,14 +26,19 @@ sem hook, sem leitura de memória de outros processos e sem rede.
   fixa do FiveM), com atraso curto de retorno para não cobrir a transição da
   mira do jogo.
 - Mostra a mira somente quando o FiveM está aberto (padrão; configurável).
-- Painel próprio sem moldura, desenhado com GDI+: abas **Mira**, **Banner** e
-  **Resetar**, com prévia ao vivo.
+- Painel próprio sem moldura, desenhado com GDI+: abas **Mira**, **Banner**,
+  **Resetar** e **Sobre**, com prévia ao vivo.
 - Banner: importa uma imagem local para o fundo do painel.
 - **Perfis**: salvar, carregar e excluir combinações de mira e banner.
 - Animação de abertura (splash) opcional.
 - Tema preto e branco, DPI **Per-Monitor V2**, layout escalável.
+- **Sobre**: versão atual (`1.1.0`), link para este repositório e atualização
+  automática (verifica ao abrir, baixa o instalador e valida SHA-256).
 - Modo **Fullscreen/UIAccess** opcional no app original (launcher separado, não
   incluído neste repositório) para sobrepor fullscreen real via banda 2 do DWM.
+- O app original é distribuído com instalador Windows (Inno Setup): pasta
+  própria, atalhos, desinstalador e verificação/instalação do Visual C++
+  Redistributable x64 quando necessário.
 
 ## O que **não** faz
 
@@ -41,7 +47,9 @@ sem hook, sem leitura de memória de outros processos e sem rede.
 - Não captura tela, não lê teclado globalmente e não envia input sintético
   (`SendInput`). A única leitura global é o estado dos botões M1/M2
   (`GetAsyncKeyState`), usada apenas para a opção "ocultar ao mirar/atirar".
-- Não acessa a internet: sem sockets, Winsock, WinHTTP ou URLs.
+- Não acessa a internet para navegação, telemetria ou coleta: a única conexão é
+  um GET HTTPS ao manifesto `version.json` no GitHub para verificar atualizações
+  e, se houver versão nova, o download do instalador pelo link informado.
 - Não escreve no Registro do Windows; a configuração fica em arquivos INI.
 - Não é cheat: é uma janela em camadas desenhada sobre o desktop. Não move a
   mira, não trava em alvo e não interage com o jogo.
@@ -89,8 +97,8 @@ sem hook, sem leitura de memória de outros processos e sem rede.
 |---|---|---|
 | `src/main.cpp` | Entrada `wWinMain`, DPI Per-Monitor V2, instância única, inicialização de COM/GDI+, carregamento inicial e loop de mensagens. | Sim |
 | `src/app.h` | Tipos compartilhados (`Settings`, `Fonts`, enums), constantes de tema, globais e declarações das funções. | Sim |
-| `src/app.cpp` | Leitura/gravação de INI e perfis, caminhos em `%LOCALAPPDATA%`, fontes, utilitários GDI+, `DrawCrosshair`, carregamento do logo embutido, `IsFiveMRunning`, `ApplySettings`. | Sim |
-| `src/main_window.cpp` | Janela principal sem moldura, pintura com GDI+, páginas Mira/Banner/Resetar, hotspots, sliders, paleta de cores, edição de valores, importação de imagens, timers. | Sim |
+| `src/app.cpp` | Leitura/gravação de INI e perfis, caminhos em `%LOCALAPPDATA%`, fontes, utilitários GDI+, `DrawCrosshair`, carregamento do logo embutido, `IsFiveMRunning`, `ApplySettings` e atualização automática (WinHTTP + SHA-256 via BCrypt). | Sim |
+| `src/main_window.cpp` | Janela principal sem moldura, pintura com GDI+, páginas Mira/Banner/Resetar/Sobre, hotspots, sliders, paleta de cores, edição de valores, importação de imagens, timers. | Sim |
 | `src/dialogs.cpp` | Splash animado em janela em camadas e janela de gerenciamento de perfis (salvar/carregar/excluir). | Sim |
 | `src/overlay.cpp` | Implementação real da janela de overlay: criação, bitmap/DIB, composição GDI+, `UpdateLayeredWindow`, posicionamento no monitor e regras de visibilidade. | **Omitido** |
 | `src/uiaccess_launcher.cpp` | Launcher elevado do modo Fullscreen/UIAccess, extração do Core embutido e início com token UIAccess. | **Omitido** |
@@ -105,8 +113,8 @@ sem hook, sem leitura de memória de outros processos e sem rede.
 | Vídeo / desenho | GDI+ (`GdiplusStartup`, `Graphics`, `Bitmap`, `Image`, `Font`, `Pen`, `Brush`, `GraphicsPath`), `UpdateLayeredWindow`, DIB section, `MonitorFromWindow`, `GetMonitorInfoW`, `DwmSetWindowAttribute` | Desenhar a mira e o painel; overlay transparente/click-through; centralizar no monitor correto; tema escuro/cantos arredondados das próprias janelas. |
 | Arquivos | `GetPrivateProfileStringW`/`GetPrivateProfileIntW`/`WritePrivateProfileStringW`; `SHGetKnownFolderPath(FOLDERID_LocalAppData)`; `FindFirstFileW`/`DeleteFileW`; `Gdiplus::Image` para arquivos escolhidos pelo usuário | Salvar/carregar `settings.ini` e perfis; abrir imagens de mira/banner escolhidas localmente. |
 | COM | `CoInitializeEx`, `IFileOpenDialog` (`CLSID_FileOpenDialog`), `CoTaskMemFree` | Diálogo padrão "Escolher imagem" (filtro `*.png;*.jpg;*.jpeg;*.bmp;*.gif`) e pasta LocalAppData. |
-| Rede | Nenhuma | — |
-| Registro | Nenhum | Configuração usa INI, não Registry. |
+| Rede | `WinHttpOpen`/`WinHttpConnect`/`WinHttpOpenRequest` (HTTPS GET), `WinHttpSetTimeouts`; `BCryptOpenAlgorithmProvider`/`BCryptHashData` (SHA-256); `ShellExecuteW` para abrir o repositório/instalador | Verificação automática de atualizações ao abrir, download do instalador quando houver versão nova e link do repositório. Não há coleta nem telemetria. |
+| Registro | Nenhum | Configuração usa INI, não Registry. (O instalador registra a desinstalação no Windows.) |
 | Injeção / hooks | Nenhum | Sem `LoadLibrary`, `WriteProcessMemory`, `CreateRemoteThread`, `SetWindowsHookEx` ou `SendInput`. |
 
 ### Regras de visibilidade da mira
@@ -160,6 +168,7 @@ compilável nem contém binários.
 .
 ├── LICENSE.md
 ├── README.md
+├── version.json
 ├── docs/
 │   └── ARQUITETURA.md
 └── src/
@@ -169,6 +178,9 @@ compilável nem contém binários.
     ├── main_window.cpp
     └── dialogs.cpp
 ```
+
+O `version.json` é o manifesto lido pelo app para a verificação automática de
+atualizações (`version`, `url`, `sha256`, `notes`).
 
 ## Limitações (do app original)
 
