@@ -22,14 +22,19 @@ A detecção do FiveM é somente leitura da lista de processos.
 
 ### Modos de execução
 
-- **Normal (`asInvoker`)** — é o app distribuído para uso em janela/borderless.
-  O executável tem manifesto `asInvoker`, DPI Per-Monitor V2 e não pede
-  elevação.
-- **Fullscreen/UIAccess (opcional, não incluído neste repositório)** — o app
-  original também tem um launcher separado, elevado, que inicia um "Core" com
-  token UIAccess; o Core cria o overlay na banda 2 do DWM
-  (`CreateWindowInBand`) para ficar acima de fullscreen real. O launcher, seus
-  manifests e o recurso embutido do Core estão fora deste repositório.
+- **Modo instalado (UIAccess/Fullscreen)**: o instalador distribui o launcher
+  `Ntfd Crosshair.exe` (arquivo único com o Core `uiAccess="true"` embutido).
+  Os atalhos do Menu Iniciar e da Área de Trabalho (tarefa marcada por padrão no
+  instalador) apontam para ele; não há app separado sem UIAccess instalado.
+  - **Build normal (`asInvoker`)** — continua sendo compilado no projeto para
+    uso em janela/borderless (não é instalado).
+- **Fullscreen/UIAccess (não incluído neste repositório)** — o launcher
+  separado, elevado, inicia o Core com token UIAccess; o Core cria o overlay na
+  banda 2 do DWM (`CreateWindowInBand`) para ficar acima de fullscreen real. O
+  launcher, seus manifests e o recurso do Core estão fora deste repositório; o
+  Core embutido é compactado (LZMS via Windows Compression API, fallback
+  XPRESS_HUFF) e extraído em memória para
+  `%LOCALAPPDATA%\NotFound\NtfdCrosshair\Ntfd Crosshair Core.exe`.
 
 ## 2. Mapa de módulos
 
@@ -251,8 +256,10 @@ Resumo do modo Fullscreen/UIAccess do app original:
   `TokenUIAccess = TRUE` em um token primário do próprio launcher e inicia o
   Core com `CreateProcessAsUserW` (fallback `CreateProcessWithTokenW`).
 - O Core (`Ntfd Crosshair Core.exe`, marcado com `uiAccess=true` no manifesto) é
-  embutido como `RCDATA 101` no launcher, extraído para
+  embutido como `RCDATA 101` no launcher (compactado com LZMS/XPRESS_HUFF via
+  Windows Compression API, `cabinet.dll`), extraído em memória para
   `%LOCALAPPDATA%\NotFound\NtfdCrosshair\Ntfd Crosshair Core.exe` e executado.
+  O launcher gera um executável único (`build\Fullscreen\Ntfd Crosshair.exe`).
 - O Core detecta o token UIAccess e usa a banda 2 do DWM para ficar acima de
   fullscreen real.
 
@@ -291,11 +298,13 @@ Aba Sobre ──► OpenRepository() → ShellExecuteW(kRepoUrl) (somente ao cli
 - O app **não** faz verificação de atualizações nem conexões de rede; a aba
   **Sobre** mostra apenas a versão e o link do repositório.
 - **Instalador (fora deste repositório público)**: Inno Setup, instalação por
-  usuário em `%LOCALAPPDATA%\Programs\Ntfd Crosshair`, com atalhos no Menu
-  Iniciar, atalhos opcionais (Área de Trabalho e Fullscreen), desinstalador,
-  checagem de Windows 10/11 x64 e verificação do Visual C++ Redistributable
-  2015-2022 x64 (baixa de `https://aka.ms/vs/17/release/vc_redist.x64.exe` e
-  instala se faltar).
+  usuário em `%LOCALAPPDATA%\Programs\Ntfd Crosshair`. Instala apenas o launcher
+  UIAccess/Fullscreen como `Ntfd Crosshair.exe` (arquivo único, Core embutido);
+  não instala cópia separada sem UIAccess. Cria atalho no Menu Iniciar e atalho
+  na Área de Trabalho com a tarefa "Criar atalho na Área de Trabalho" marcada
+  por padrão (o usuário pode desmarcar), além do desinstalador. Verifica Windows
+  10/11 x64 e o Visual C++ Redistributable 2015-2022 x64 (baixa de
+  `https://aka.ms/vs/17/release/vc_redist.x64.exe` e instala se faltar).
 - Releases e instaladores ficam no repositório privado
   `GuidedByyGod/Ntfd-Crosshair-Releases`; este repositório público contém apenas
   código e documentação.
@@ -429,9 +438,10 @@ comportamento do app.
 - **DPI**: painel escala por DPI (`PerMonitorV2`); overlay usa o retângulo
   físico do monitor (`rcMonitor`) para não deslocar em monitores com escala
   diferente.
-- **Modo normal vs fullscreen**: o overlay em camadas comum fica acima de
-  janelas borderless/janela, mas não de fullscreen exclusivo; para fullscreen
-  real o app original usa o modo UIAccess/banda 2 (não incluído aqui).
+- **Modo instalado vs build normal**: o instalador usa o launcher
+  UIAccess/Fullscreen (banda 2 do DWM; não incluído neste repositório), que
+  cobre fullscreen exclusivo. O build normal (`asInvoker`) fica acima de janelas
+  borderless/janela, mas não de fullscreen exclusivo.
 - **Sem persistência de imagens**: o INI guarda apenas o caminho local; os
   arquivos originais ficam onde o usuário escolheu.
 - **Sem rede nem telemetria**. O app não abre conexões; o único uso externo é o

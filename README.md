@@ -42,11 +42,15 @@ sem hook, sem leitura de memória de outros processos e sem conexões de rede.
 - Tema preto e branco, DPI **Per-Monitor V2**, layout escalável.
 - **Sobre**: versão atual (`1.2.0`) e link para este repositório. **Sem
   auto-update** nem verificador de atualizações.
-- Modo **Fullscreen/UIAccess** opcional no app original (launcher separado, não
-  incluído neste repositório) para sobrepor fullscreen real via banda 2 do DWM.
+- **Launcher UIAccess/Fullscreen** (arquivo único, não incluído neste
+  repositório): é o app distribuído pelo instalador. Roda elevado, inicia o
+  Core com token UIAccess e sobrepõe fullscreen real via banda 2 do DWM. O
+  atalho do Menu Iniciar e o atalho da Área de Trabalho (marcado por padrão no
+  instalador) apontam direto para ele; não há cópia separada sem UIAccess
+  instalada.
 - O app original é distribuído com instalador Windows (Inno Setup): pasta
-  própria, atalhos, desinstalador e verificação/instalação do Visual C++
-  Redistributable x64 quando necessário.
+  própria, atalhos (Menu Iniciar e Área de Trabalho), desinstalador e
+  verificação/instalação do Visual C++ Redistributable x64 quando necessário.
 
 ## O que **não** faz
 
@@ -61,9 +65,10 @@ sem hook, sem leitura de memória de outros processos e sem conexões de rede.
 - Não escreve no Registro do Windows; a configuração fica em arquivos INI.
 - Não é cheat: é uma janela em camadas desenhada sobre o desktop. Não move a
   mira, não trava em alvo e não interage com o jogo.
-- No modo normal (`asInvoker`) não cobre fullscreen exclusivo de verdade — use
-  janela/borderless. O modo Fullscreen/UIAccess existe no app original, mas o
-  launcher dele não faz parte deste repositório.
+- O build normal (`asInvoker`) cobre janela/borderless, mas não fullscreen
+  exclusivo. O app distribuído pelo instalador usa o launcher
+  Fullscreen/UIAccess (omitido neste repositório), que sobrepõe fullscreen real
+  via banda 2 do DWM.
 
 ## Arquitetura em uma olhada
 
@@ -196,9 +201,10 @@ versionados neste repositório público.
 
 ## Limitações (do app original)
 
-- O modo normal (`asInvoker`) não cobre fullscreen exclusivo de verdade; use
-  janela/borderless. O modo Fullscreen/UIAccess (não incluído aqui) cobre via
-  banda 2 do DWM.
+- O app instalado usa o launcher Fullscreen/UIAccess (não incluído neste
+  repositório), que inicia o Core elevado e cobre fullscreen exclusivo via banda
+  2 do DWM. O build normal (`asInvoker`) do projeto cobre janela/borderless,
+  mas não fullscreen exclusivo.
 - Se o jogo roda como administrador, rode o app também como administrador para
   ficar acima da janela do jogo e continuar lendo o estado dos botões do mouse.
 - O deslocamento é relativo ao centro do monitor do jogo (não há seletor de
