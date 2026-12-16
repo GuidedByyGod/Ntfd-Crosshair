@@ -1,0 +1,19 @@
+# Artefatos de build e distribuição (somente local)
+/build/
+/dist/
+
+# Build, recursos e manifests (não publicados neste repositório)
+/build.bat
+/NtfdCrosshair.rc
+/assets/
+/src/app.manifest
+/src/app-uiaccess.manifest
+/src/uiaccess.manifest
+/src/uiaccess.rc
+
+# Implementações omitidas intencionalmente
+/src/overlay.cpp
+/src/uiaccess_launcher.cpp
+
+# Documento local de desenvolvimento
+/DESENVOLVIMENTO.local.md
