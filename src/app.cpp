@@ -7,19 +7,11 @@
 #include <shlwapi.h>
 #include <shellapi.h>
 #include <tlhelp32.h>
-#include <winhttp.h>
-#include <bcrypt.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
-#include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <cwctype>
-#include <iterator>
-#include <mutex>
-#include <thread>
 
 #pragma comment(lib, "gdiplus.lib")
 #pragma comment(lib, "shell32.lib")
@@ -27,8 +19,6 @@
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
-#pragma comment(lib, "winhttp.lib")
-#pragma comment(lib, "bcrypt.lib")
 
 namespace {
 
@@ -52,10 +42,10 @@ std::wstring ColorToHex(const Gdiplus::Color& color) {
 Gdiplus::Color ParseColor(const std::wstring& text,
                           const Gdiplus::Color& fallback) {
     if (text.size() < 7 || text[0] != L'#') return fallback;
-    const wchar_t* p = text.c_str() + 1;
+    const std::wstring hex = text.substr(1, 6);
     wchar_t* end = nullptr;
-    const unsigned long value = wcstoul(p, &end, 16);
-    if (end == p) return fallback;
+    const unsigned long value = wcstoul(hex.c_str(), &end, 16);
+    if (end == hex.c_str()) return fallback;
     return Gdiplus::Color(255, static_cast<BYTE>((value >> 16) & 0xFF),
                           static_cast<BYTE>((value >> 8) & 0xFF),
                           static_cast<BYTE>(value & 0xFF));
@@ -89,6 +79,7 @@ void WriteSettingsTo(const std::wstring& file, const Settings& s) {
                                s.introAnimation ? L"1" : L"0", f);
     WritePrivateProfileStringW(L"General", L"HideWhenAiming",
                                s.hideWhenAiming ? L"1" : L"0", f);
+    WritePrivateProfileStringW(L"General", L"Language", s.language.c_str(), f);
 
     WritePrivateProfileStringW(L"Crosshair", L"Enabled",
                                s.enabled ? L"1" : L"0", f);
@@ -116,6 +107,10 @@ void WriteSettingsTo(const std::wstring& file, const Settings& s) {
 
     WritePrivateProfileStringW(L"Banner", L"Wallpaper",
                                s.wallpaperPath.c_str(), f);
+    WritePrivateProfileStringW(L"Banner", L"Dim",
+                               std::to_wstring(s.dim).c_str(), f);
+    WritePrivateProfileStringW(L"Banner", L"Blur",
+                               std::to_wstring(s.blur).c_str(), f);
 }
 
 void ReadSettingsFrom(const std::wstring& file, Settings& s) {
@@ -127,23 +122,35 @@ void ReadSettingsFrom(const std::wstring& file, Settings& s) {
         GetPrivateProfileIntW(g, L"ShowOnlyWithFiveM", 1, f) != 0;
     s.introAnimation = GetPrivateProfileIntW(g, L"IntroAnimation", 1, f) != 0;
     s.hideWhenAiming = GetPrivateProfileIntW(g, L"HideWhenAiming", 0, f) != 0;
+    const std::wstring lang = ReadString(g, L"Language", L"pt-BR", file);
+    static const wchar_t* const kLangs[] = {L"pt-BR", L"en-US", L"es", L"fr",
+                                            L"pt-PT", L"zh", L"ja"};
+    s.language = L"pt-BR";
+    for (const wchar_t* code : kLangs) {
+        if (_wcsicmp(lang.c_str(), code) == 0) {
+            s.language = code;
+            break;
+        }
+    }
 
     s.enabled = GetPrivateProfileIntW(c, L"Enabled", 1, f) != 0;
     s.type = ClampI(GetPrivateProfileIntW(c, L"Type", kTypeCross, f), 0, 2);
     s.color = ParseColor(ReadString(c, L"Color", L"#FFFFFF", file),
                          Gdiplus::Color(255, 255, 255, 255));
-    s.outline = GetPrivateProfileIntW(c, L"Outline", 1, f) != 0;
+    s.outline = GetPrivateProfileIntW(c, L"Outline", 0, f) != 0;
     s.outlineColor = ParseColor(ReadString(c, L"OutlineColor", L"#000000", file),
                                 Gdiplus::Color(255, 0, 0, 0));
-    s.size = ClampF(ReadFloat(c, L"Size", 1.0f, file), 0.5f, 2.0f);
-    s.width = ClampF(ReadFloat(c, L"Width", 1.0f, file), 0.5f, 2.0f);
-    s.height = ClampF(ReadFloat(c, L"Height", 1.0f, file), 0.5f, 2.0f);
-    s.border = ClampI(GetPrivateProfileIntW(c, L"Border", 1, f), 0, 6);
-    s.opacity = ClampI(GetPrivateProfileIntW(c, L"Opacity", 100, f), 10, 100);
-    s.offsetX = ClampI(GetPrivateProfileIntW(c, L"OffsetX", 0, f), -300, 300);
-    s.offsetY = ClampI(GetPrivateProfileIntW(c, L"OffsetY", 0, f), -300, 300);
+    s.size = ClampF(ReadFloat(c, L"Size", 2.0f, file), 0.0f, 2.0f);
+    s.width = ClampF(ReadFloat(c, L"Width", 0.57f, file), 0.0f, 2.0f);
+    s.height = ClampF(ReadFloat(c, L"Height", 0.52f, file), 0.0f, 2.0f);
+    s.border = ClampI(GetPrivateProfileIntW(c, L"Border", 0, f), 0, 10);
+    s.opacity = ClampI(GetPrivateProfileIntW(c, L"Opacity", 100, f), 0, 100);
+    s.offsetX = ClampI(GetPrivateProfileIntW(c, L"OffsetX", 0, f), -100, 100);
+    s.offsetY = ClampI(GetPrivateProfileIntW(c, L"OffsetY", 0, f), -100, 100);
     s.imagePath = ReadString(c, L"ImagePath", L"", file);
     s.wallpaperPath = ReadString(L"Banner", L"Wallpaper", L"", file);
+    s.dim = ClampI(GetPrivateProfileIntW(L"Banner", L"Dim", 45, f), 0, 90);
+    s.blur = ClampI(GetPrivateProfileIntW(L"Banner", L"Blur", 6, f), 0, 24);
 }
 
 std::wstring SanitizeProfileName(const std::wstring& name) {
@@ -205,6 +212,7 @@ float g_scale = 1.0f;
 std::unique_ptr<Gdiplus::Image> g_wallpaper;
 std::unique_ptr<Gdiplus::Image> g_crosshairImage;
 std::unique_ptr<Gdiplus::Image> g_logoImage;
+std::wstring g_currentProfile;
 
 // ---------------------------------------------------------------- util
 
@@ -555,18 +563,18 @@ void CreateFonts() {
     const wchar_t* ui = L"Segoe UI";
     const wchar_t* display = L"Segoe UI";
 
-    g_fonts.title = MakeFont(display, 27.0f, Gdiplus::FontStyleBold);
-    g_fonts.logoTitle = MakeFont(display, 14.5f, Gdiplus::FontStyleBold);
-    g_fonts.logoSub = MakeFont(ui, 9.0f, Gdiplus::FontStyleRegular);
-    g_fonts.nav = MakeFont(ui, 12.0f, Gdiplus::FontStyleRegular);
+    g_fonts.title = MakeFont(display, 28.0f, Gdiplus::FontStyleBold);
+    g_fonts.logoTitle = MakeFont(display, 14.0f, Gdiplus::FontStyleBold);
+    g_fonts.logoSub = MakeFont(ui, 10.5f, Gdiplus::FontStyleRegular);
+    g_fonts.nav = MakeFont(ui, 12.5f, Gdiplus::FontStyleRegular);
     g_fonts.h2 = MakeFont(display, 13.0f, Gdiplus::FontStyleBold);
-    g_fonts.body = MakeFont(ui, 11.5f, Gdiplus::FontStyleRegular);
-    g_fonts.bodyStrong = MakeFont(ui, 11.5f, Gdiplus::FontStyleBold);
-    g_fonts.caption = MakeFont(ui, 10.0f, Gdiplus::FontStyleRegular);
-    g_fonts.captionStrong = MakeFont(ui, 10.0f, Gdiplus::FontStyleBold);
-    g_fonts.tiny = MakeFont(ui, 8.5f, Gdiplus::FontStyleRegular);
-    g_fonts.tinyStrong = MakeFont(ui, 8.5f, Gdiplus::FontStyleBold);
-    g_fonts.value = MakeFont(ui, 10.5f, Gdiplus::FontStyleRegular);
+    g_fonts.body = MakeFont(ui, 13.0f, Gdiplus::FontStyleRegular);
+    g_fonts.bodyStrong = MakeFont(ui, 13.0f, Gdiplus::FontStyleBold);
+    g_fonts.caption = MakeFont(ui, 12.0f, Gdiplus::FontStyleRegular);
+    g_fonts.captionStrong = MakeFont(ui, 11.5f, Gdiplus::FontStyleBold);
+    g_fonts.tiny = MakeFont(ui, 10.5f, Gdiplus::FontStyleRegular);
+    g_fonts.tinyStrong = MakeFont(ui, 10.5f, Gdiplus::FontStyleBold);
+    g_fonts.value = MakeFont(ui, 12.0f, Gdiplus::FontStyleRegular);
     g_fonts.splashTitle = MakeFont(display, 25.0f, Gdiplus::FontStyleBold);
     g_fonts.splashSub = MakeFont(ui, 10.0f, Gdiplus::FontStyleRegular);
     g_fonts.dialogTitle = MakeFont(display, 19.0f, Gdiplus::FontStyleBold);
@@ -604,10 +612,13 @@ void LoadSettings() {
 
 void SaveSettings() {
     WriteSettingsTo(SettingsPath(), g_settings);
+    if (!g_currentProfile.empty()) SaveProfile(g_currentProfile, g_settings);
 }
 
 void ResetAllSettings() {
+    const std::wstring language = g_settings.language;
     g_settings = Settings{};
+    g_settings.language = language;
     g_wallpaper.reset();
     g_crosshairImage.reset();
     g_wallpaperLoadedPath.clear();
@@ -730,439 +741,126 @@ bool IsFiveMRunning() {
     return found;
 }
 
-// ---------------------------------------------------------------- atualizações
-
-namespace {
-
-std::mutex g_updateMutex;
-UpdateInfo g_updateInfo;
-std::atomic<bool> g_updateCheckRunning{false};
-
-void PublishUpdateInfo(const UpdateInfo& info) {
-    {
-        std::lock_guard<std::mutex> lock(g_updateMutex);
-        g_updateInfo = info;
-    }
-    if (g_main) PostMessageW(g_main, kMsgUpdateChanged, 0, 0);
-}
-
-bool HttpGet(const std::wstring& url, std::string& out, size_t maxBytes) {
-    out.clear();
-
-    URL_COMPONENTS parts{};
-    parts.dwStructSize = sizeof(parts);
-    wchar_t host[256] = {};
-    wchar_t path[2048] = {};
-    parts.lpszHostName = host;
-    parts.dwHostNameLength = static_cast<DWORD>(std::size(host));
-    parts.lpszUrlPath = path;
-    parts.dwUrlPathLength = static_cast<DWORD>(std::size(path));
-    if (!WinHttpCrackUrl(url.c_str(), 0, 0, &parts)) return false;
-
-    const std::wstring userAgent = std::wstring(L"NtfdCrosshair/") +
-                                   kAppVersion;
-    HINTERNET session = WinHttpOpen(
-        userAgent.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-        WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!session) {
-        session = WinHttpOpen(
-            userAgent.c_str(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-            WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    }
-    if (!session) return false;
-    WinHttpSetTimeouts(session, 5000, 5000, 10000, 10000);
-
-    bool ok = false;
-    HINTERNET conn = WinHttpConnect(session, host, parts.nPort, 0);
-    if (conn) {
-        const DWORD flags = parts.nScheme == INTERNET_SCHEME_HTTPS
-                                ? WINHTTP_FLAG_SECURE
-                                : 0;
-        const wchar_t* reqPath = path[0] ? path : L"/";
-        HINTERNET req = WinHttpOpenRequest(
-            conn, L"GET", reqPath, nullptr, WINHTTP_NO_REFERER,
-            WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
-        if (req) {
-            const std::wstring headers =
-                std::wstring(L"User-Agent: ") + userAgent +
-                L"\r\nAccept: application/json, */*\r\n";
-            WinHttpAddRequestHeaders(
-                req, headers.c_str(), static_cast<DWORD>(-1),
-                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE);
-
-            if (WinHttpSendRequest(req, WINHTTP_NO_ADDITIONAL_HEADERS, 0,
-                                   WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
-                WinHttpReceiveResponse(req, nullptr)) {
-                DWORD status = 0;
-                DWORD statusSize = sizeof(status);
-                if (WinHttpQueryHeaders(
-                        req,
-                        WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-                        WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize,
-                        WINHTTP_NO_HEADER_INDEX) &&
-                    status == 200) {
-                    ok = true;
-                    char buffer[8192];
-                    for (;;) {
-                        DWORD got = 0;
-                        if (!WinHttpReadData(req, buffer,
-                                             static_cast<DWORD>(sizeof(buffer)),
-                                             &got)) {
-                            ok = false;
-                            break;
-                        }
-                        if (got == 0) break;
-                        if (out.size() + got > maxBytes) {
-                            ok = false;
-                            break;
-                        }
-                        out.append(buffer, got);
-                    }
-                }
-            }
-            WinHttpCloseHandle(req);
-        }
-        WinHttpCloseHandle(conn);
-    }
-    WinHttpCloseHandle(session);
-    return ok;
-}
-
-bool JsonGetString(const std::string& json, const char* key,
-                   std::wstring& out) {
-    out.clear();
-    const std::string pattern = std::string("\"") + key + "\"";
-    size_t pos = json.find(pattern);
-    if (pos == std::string::npos) return false;
-    pos = json.find(':', pos + pattern.size());
-    if (pos == std::string::npos) return false;
-    ++pos;
-    while (pos < json.size() &&
-           (json[pos] == ' ' || json[pos] == '\t' || json[pos] == '\r' ||
-            json[pos] == '\n')) {
-        ++pos;
-    }
-    if (pos >= json.size() || json[pos] != '"') return false;
-    ++pos;
-
-    std::string value;
-    while (pos < json.size()) {
-        char ch = json[pos++];
-        if (ch == '"') break;
-        if (ch != '\\') {
-            value.push_back(ch);
-            continue;
-        }
-        if (pos >= json.size()) return false;
-        const char esc = json[pos++];
-        switch (esc) {
-            case '"': value.push_back('"'); break;
-            case '\\': value.push_back('\\'); break;
-            case '/': value.push_back('/'); break;
-            case 'b': value.push_back('\b'); break;
-            case 'f': value.push_back('\f'); break;
-            case 'n': value.push_back('\n'); break;
-            case 'r': value.push_back('\r'); break;
-            case 't': value.push_back('\t'); break;
-            case 'u': {
-                if (pos + 4 > json.size()) return false;
-                unsigned cp = 0;
-                for (int i = 0; i < 4; ++i) {
-                    const char h = json[pos + i];
-                    cp <<= 4;
-                    if (h >= '0' && h <= '9')
-                        cp |= static_cast<unsigned>(h - '0');
-                    else if (h >= 'a' && h <= 'f')
-                        cp |= static_cast<unsigned>(h - 'a' + 10);
-                    else if (h >= 'A' && h <= 'F')
-                        cp |= static_cast<unsigned>(h - 'A' + 10);
-                    else
-                        return false;
-                }
-                pos += 4;
-                if (cp < 0x80) {
-                    value.push_back(static_cast<char>(cp));
-                } else if (cp < 0x800) {
-                    value.push_back(static_cast<char>(0xC0 | (cp >> 6)));
-                    value.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-                } else {
-                    value.push_back(static_cast<char>(0xE0 | (cp >> 12)));
-                    value.push_back(
-                        static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
-                    value.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-                }
-                break;
-            }
-            default: value.push_back(esc); break;
-        }
-    }
-
-    if (value.empty()) return true;
-    const int needed = MultiByteToWideChar(
-        CP_UTF8, 0, value.c_str(), static_cast<int>(value.size()), nullptr, 0);
-    if (needed <= 0) return false;
-    out.resize(static_cast<size_t>(needed));
-    MultiByteToWideChar(CP_UTF8, 0, value.c_str(),
-                        static_cast<int>(value.size()), out.data(), needed);
-    return true;
-}
-
-bool ParseVersion(const std::wstring& text, int out[3]) {
-    out[0] = out[1] = out[2] = 0;
-    const wchar_t* p = text.c_str();
-    while (*p == L' ' || *p == L'\t' || *p == L'v' || *p == L'V') ++p;
-    for (int part = 0; part < 3; ++part) {
-        if (*p < L'0' || *p > L'9') return part > 0;
-        wchar_t* end = nullptr;
-        const long value = wcstol(p, &end, 10);
-        if (end == p) return part > 0;
-        out[part] = static_cast<int>(value);
-        p = end;
-        if (part < 2) {
-            if (*p != L'.') return part > 0;
-            ++p;
-        }
-    }
-    return true;
-}
-
-bool IsRemoteVersionNewer(const std::wstring& remote) {
-    int a[3] = {};
-    int b[3] = {};
-    if (!ParseVersion(remote, a)) return false;
-    ParseVersion(kAppVersion, b);
-    for (int i = 0; i < 3; ++i) {
-        if (a[i] != b[i]) return a[i] > b[i];
-    }
-    return false;
-}
-
-std::wstring Sha256Hex(const std::string& data) {
-    BCRYPT_ALG_HANDLE alg = nullptr;
-    if (BCryptOpenAlgorithmProvider(&alg, BCRYPT_SHA256_ALGORITHM, nullptr, 0) !=
-        0) {
-        return L"";
-    }
-
-    DWORD objectLength = 0;
-    DWORD resultLength = 0;
-    bool ok = BCryptGetProperty(alg, BCRYPT_OBJECT_LENGTH,
-                                reinterpret_cast<PUCHAR>(&objectLength),
-                                sizeof(objectLength), &resultLength, 0) == 0;
-    std::vector<BYTE> object(objectLength);
-    BCRYPT_HASH_HANDLE hash = nullptr;
-    if (ok) {
-        ok = BCryptCreateHash(alg, &hash, object.data(), objectLength, nullptr,
-                              0, 0) == 0;
-    }
-    if (ok) {
-        size_t offset = 0;
-        while (offset < data.size()) {
-            const size_t remaining = data.size() - offset;
-            const ULONG chunk = static_cast<ULONG>(
-                (std::min)(remaining, static_cast<size_t>(0x7FFFFFFF)));
-            if (BCryptHashData(hash,
-                               reinterpret_cast<PUCHAR>(
-                                   const_cast<char*>(data.data() + offset)),
-                               chunk, 0) != 0) {
-                ok = false;
-                break;
-            }
-            offset += chunk;
-        }
-    }
-
-    BYTE digest[32] = {};
-    if (ok) {
-        ok = BCryptFinishHash(hash, digest, sizeof(digest), 0) == 0;
-    }
-    if (hash) BCryptDestroyHash(hash);
-    BCryptCloseAlgorithmProvider(alg, 0);
-    if (!ok) return L"";
-
-    wchar_t hex[65] = {};
-    for (int i = 0; i < 32; ++i) {
-        swprintf_s(hex + i * 2, 3, L"%02x", digest[i]);
-    }
-    return hex;
-}
-
-std::wstring SafeFileToken(const std::wstring& text) {
-    std::wstring out;
-    for (wchar_t ch : text) {
-        const bool ok = (ch >= L'0' && ch <= L'9') ||
-                        (ch >= L'a' && ch <= L'z') ||
-                        (ch >= L'A' && ch <= L'Z') || ch == L'.' ||
-                        ch == L'-' || ch == L'_';
-        out.push_back(ok ? ch : L'_');
-    }
-    if (out.empty()) out = L"update";
-    return out;
-}
-
-std::wstring UpdatesDir() {
-    const std::wstring base = AppDataDir();
-    const std::wstring dir = base + L"\\NotFound\\NtfdCrosshair\\updates";
-    CreateDirectoryW((base + L"\\NotFound").c_str(), nullptr);
-    CreateDirectoryW((base + L"\\NotFound\\NtfdCrosshair").c_str(), nullptr);
-    CreateDirectoryW(dir.c_str(), nullptr);
-    return dir;
-}
-
-bool WriteBytesToFile(const std::wstring& path, const std::string& bytes) {
-    HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr,
-                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return false;
-    size_t offset = 0;
-    bool ok = true;
-    while (offset < bytes.size()) {
-        const DWORD chunk = static_cast<DWORD>(
-            (std::min)(bytes.size() - offset, static_cast<size_t>(0x7FFFFFFF)));
-        DWORD written = 0;
-        if (!WriteFile(file, bytes.data() + offset, chunk, &written, nullptr) ||
-            written != chunk) {
-            ok = false;
-            break;
-        }
-        offset += written;
-    }
-    CloseHandle(file);
-    if (!ok) DeleteFileW(path.c_str());
-    return ok;
-}
-
-void RunUpdateCheck() {
-    UpdateInfo info;
-    info.status = UpdateStatus::Checking;
-
-    std::string manifest;
-    if (!HttpGet(kUpdateManifestUrl, manifest, 512 * 1024)) {
-        info.status = UpdateStatus::Error;
-        info.error = L"Não foi possível conectar ao servidor de atualizações.";
-        PublishUpdateInfo(info);
-        g_updateCheckRunning.store(false);
-        return;
-    }
-
-    std::wstring remoteVersion;
-    if (!JsonGetString(manifest, "version", remoteVersion) ||
-        remoteVersion.empty()) {
-        info.status = UpdateStatus::Error;
-        info.error = L"Resposta de atualização inválida.";
-        PublishUpdateInfo(info);
-        g_updateCheckRunning.store(false);
-        return;
-    }
-
-    std::wstring url;
-    std::wstring sha256;
-    std::wstring notes;
-    JsonGetString(manifest, "url", url);
-    JsonGetString(manifest, "sha256", sha256);
-    JsonGetString(manifest, "notes", notes);
-
-    info.version = remoteVersion;
-    info.downloadUrl = url;
-    info.notes = notes;
-
-    if (!IsRemoteVersionNewer(remoteVersion)) {
-        info.status = UpdateStatus::UpToDate;
-        PublishUpdateInfo(info);
-        g_updateCheckRunning.store(false);
-        return;
-    }
-
-    if (url.empty() || sha256.empty()) {
-        info.status = UpdateStatus::Available;
-        if (info.error.empty() && info.downloadUrl.empty()) {
-            info.downloadUrl = kRepoUrl;
-        }
-        PublishUpdateInfo(info);
-        g_updateCheckRunning.store(false);
-        return;
-    }
-
-    info.status = UpdateStatus::Downloading;
-    PublishUpdateInfo(info);
-
-    std::string installer;
-    if (!HttpGet(url, installer, 200 * 1024 * 1024)) {
-        info.status = UpdateStatus::Error;
-        info.error = L"Falha ao baixar a atualização.";
-        PublishUpdateInfo(info);
-        g_updateCheckRunning.store(false);
-        return;
-    }
-
-    const std::wstring actualHash = Sha256Hex(installer);
-    std::wstring expectedHash = sha256;
-    std::transform(expectedHash.begin(), expectedHash.end(),
-                   expectedHash.begin(),
-                   [](wchar_t ch) { return static_cast<wchar_t>(towlower(ch)); });
-    if (actualHash.empty() || actualHash != expectedHash) {
-        info.status = UpdateStatus::Error;
-        info.error = L"O arquivo de atualização não passou na verificação.";
-        PublishUpdateInfo(info);
-        g_updateCheckRunning.store(false);
-        return;
-    }
-
-    const std::wstring dir = UpdatesDir();
-    const std::wstring path =
-        dir + L"\\Ntfd-Crosshair-Setup-" + SafeFileToken(remoteVersion) +
-        L".exe";
-    if (!WriteBytesToFile(path, installer)) {
-        info.status = UpdateStatus::Error;
-        info.error = L"Não foi possível salvar o instalador da atualização.";
-        PublishUpdateInfo(info);
-        g_updateCheckRunning.store(false);
-        return;
-    }
-
-    info.installerPath = path;
-    info.status = UpdateStatus::Ready;
-    PublishUpdateInfo(info);
-    g_updateCheckRunning.store(false);
-}
-
-}  // namespace
-
-void StartUpdateCheck() {
-    bool expected = false;
-    if (!g_updateCheckRunning.compare_exchange_strong(expected, true)) return;
-
-    {
-        std::lock_guard<std::mutex> lock(g_updateMutex);
-        g_updateInfo = UpdateInfo{};
-        g_updateInfo.status = UpdateStatus::Checking;
-    }
-    if (g_main) PostMessageW(g_main, kMsgUpdateChanged, 0, 0);
-
-    std::thread(RunUpdateCheck).detach();
-}
-
-UpdateInfo GetUpdateInfo() {
-    std::lock_guard<std::mutex> lock(g_updateMutex);
-    return g_updateInfo;
-}
+// ---------------------------------------------------------------- sistema
 
 void OpenRepository() {
     ShellExecuteW(nullptr, L"open", kRepoUrl, nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-void InstallDownloadedUpdate() {
-    const UpdateInfo info = GetUpdateInfo();
-    if (info.status == UpdateStatus::Ready && FileExists(info.installerPath)) {
-        const HINSTANCE result = ShellExecuteW(
-            nullptr, L"open", info.installerPath.c_str(),
-            L"/CLOSEAPPLICATIONS /RESTARTAPPLICATIONS", nullptr,
-            SW_SHOWNORMAL);
-        if (reinterpret_cast<INT_PTR>(result) > 32 && g_main) {
-            PostMessageW(g_main, WM_CLOSE, 0, 0);
+namespace {
+
+struct UiTextEntry {
+    const wchar_t* pt;
+    const wchar_t* en;
+    const wchar_t* es;
+    const wchar_t* fr;
+    const wchar_t* ptpt;
+    const wchar_t* zh;
+    const wchar_t* ja;
+};
+
+const UiTextEntry kUiTexts[] = {
+    {L"Mira", L"Crosshair", L"Mira", L"Réticule", L"Mira", L"准星", L"クロスヘア"},
+    {L"Banner", L"Banner", L"Banner", L"Bannière", L"Banner", L"横幅", L"バナー"},
+    {L"Resetar", L"Reset", L"Restablecer", L"Réinitialiser", L"Repor", L"重置", L"リセット"},
+    {L"Sobre", L"About", L"Acerca de", L"À propos", L"Sobre", L"关于", L"このアプリについて"},
+    {L"Personalize a mira exibida no centro da tela.", L"Customize the crosshair displayed at the center of the screen.", L"Personaliza la mira que se muestra en el centro de la pantalla.", L"Personnalisez le réticule affiché au centre de l'écran.", L"Personalize a mira apresentada no centro do ecrã.", L"自定义屏幕中心显示的准星。", L"画面中央に表示されるクロスヘアをカスタマイズします。"},
+    {L"Personalize o fundo do aplicativo com uma imagem.", L"Customize the app background with an image.", L"Personaliza el fondo de la aplicación con una imagen.", L"Personnalisez l'arrière-plan de l'application avec une image.", L"Personalize o fundo da aplicação com uma imagem.", L"使用图片自定义应用背景。", L"画像でアプリの背景をカスタマイズします。"},
+    {L"Restaure os valores padrão.", L"Restore the default values.", L"Restaura los valores predeterminados.", L"Restaurez les valeurs par défaut.", L"Restaure os valores predefinidos.", L"恢复默认值。", L"デフォルト値に戻します。"},
+    {L"Versão e links.", L"Version and links.", L"Versión y enlaces.", L"Version et liens.", L"Versão e ligações.", L"版本与链接。", L"バージョンとリンク。"},
+    {L"Mira personalizada", L"Custom crosshair", L"Mira personalizada", L"Réticule personnalisé", L"Mira personalizada", L"自定义准星", L"カスタムクロスヘア"},
+    {L"Mostra a mira somente dentro do FiveM.", L"Shows the crosshair only inside FiveM.", L"Muestra la mira solo dentro de FiveM.", L"Affiche le réticule uniquement dans FiveM.", L"Mostra a mira apenas dentro do FiveM.", L"仅在 FiveM 内显示准星。", L"FiveM 内でのみクロスヘアを表示します。"},
+    {L"Mostra a mira também fora do FiveM.", L"Also shows the crosshair outside FiveM.", L"También muestra la mira fuera de FiveM.", L"Affiche aussi le réticule en dehors de FiveM.", L"Mostra também a mira fora do FiveM.", L"在 FiveM 外也显示准星。", L"FiveM 外でもクロスヘアを表示します。"},
+    {L"Tipo", L"Type", L"Tipo", L"Type", L"Tipo", L"类型", L"タイプ"},
+    {L"Ponto", L"Dot", L"Punto", L"Point", L"Ponto", L"点", L"ドット"},
+    {L"Cruz", L"Cross", L"Cruz", L"Croix", L"Cruz", L"十字", L"十字"},
+    {L"Imagem", L"Image", L"Imagen", L"Image", L"Imagem", L"图片", L"画像"},
+    {L"Cor da mira", L"Crosshair color", L"Color de la mira", L"Couleur du réticule", L"Cor da mira", L"准星颜色", L"クロスヘアの色"},
+    {L"Borda", L"Outline", L"Borde", L"Contour", L"Contorno", L"轮廓", L"アウトライン"},
+    {L"Paleta", L"Palette", L"Paleta", L"Palette", L"Paleta", L"调色板", L"パレット"},
+    {L"Prévia", L"Preview", L"Vista previa", L"Aperçu", L"Pré-visualização", L"预览", L"プレビュー"},
+    {L"Alterar imagem", L"Change image", L"Cambiar imagen", L"Changer l'image", L"Alterar imagem", L"更换图片", L"画像を変更"},
+    {L"Remover", L"Remove", L"Quitar", L"Supprimer", L"Remover", L"移除", L"削除"},
+    {L"Tamanho e posição", L"Size and position", L"Tamaño y posición", L"Taille et position", L"Tamanho e posição", L"大小与位置", L"サイズと位置"},
+    {L"DIMENSÕES", L"DIMENSIONS", L"DIMENSIONES", L"DIMENSIONS", L"DIMENSÕES", L"尺寸", L"サイズ"},
+    {L"APARÊNCIA E POSIÇÃO", L"APPEARANCE AND POSITION", L"APARIENCIA Y POSICIÓN", L"APPARENCE ET POSITION", L"APARÊNCIA E POSIÇÃO", L"外观与位置", L"外観と位置"},
+    {L"Tamanho", L"Size", L"Tamaño", L"Taille", L"Tamanho", L"大小", L"サイズ"},
+    {L"Largura", L"Width", L"Ancho", L"Largeur", L"Largura", L"宽度", L"幅"},
+    {L"Altura", L"Height", L"Alto", L"Hauteur", L"Altura", L"高度", L"高さ"},
+    {L"Opacidade", L"Opacity", L"Opacidad", L"Opacité", L"Opacidade", L"不透明度", L"不透明度"},
+    {L"Horizontal", L"Horizontal", L"Horizontal", L"Horizontal", L"Horizontal", L"水平", L"水平"},
+    {L"Vertical", L"Vertical", L"Vertical", L"Vertical", L"Vertical", L"垂直", L"垂直"},
+    {L"Cor da borda", L"Outline color", L"Color del borde", L"Couleur du contour", L"Cor do contorno", L"轮廓颜色", L"アウトラインの色"},
+    {L"Comportamento", L"Behavior", L"Comportamiento", L"Comportement", L"Comportamento", L"行为", L"動作"},
+    {L"Ocultar ao mirar/atirar", L"Hide when aiming/shooting", L"Ocultar al apuntar/disparar", L"Masquer en visant/tirant", L"Ocultar ao mirar/disparar", L"瞄准/射击时隐藏", L"エイム/射撃時に非表示"},
+    {L"Some enquanto M1 (atirar) ou M2 (mirar) estiver pressionado.", L"Hides while M1 (shoot) or M2 (aim) is held.", L"Se oculta mientras M1 (disparar) o M2 (apuntar) esté pulsado.", L"Disparaît tant que M1 (tirer) ou M2 (viser) est maintenu.", L"Desaparece enquanto M1 (disparar) ou M2 (mirar) estiver premido.", L"按住 M1（射击）或 M2（瞄准）时隐藏。", L"M1（射撃）または M2（照準）を押している間は非表示になります。"},
+    {L"Fundo do aplicativo", L"App background", L"Fondo de la aplicación", L"Arrière-plan de l'application", L"Fundo da aplicação", L"应用背景", L"アプリの背景"},
+    {L"Importe uma imagem de wallpaper para o fundo do aplicativo.", L"Import a wallpaper image for the app background.", L"Importa una imagen de fondo para la aplicación.", L"Importez une image d'arrière-plan pour l'application.", L"Importe uma imagem de wallpaper para o fundo da aplicação.", L"导入壁纸图片作为应用背景。", L"アプリの背景用に壁紙画像をインポートします。"},
+    {L"Importar wallpaper", L"Import wallpaper", L"Importar fondo", L"Importer un fond d'écran", L"Importar wallpaper", L"导入壁纸", L"壁紙をインポート"},
+    {L"Remover imagem", L"Remove image", L"Quitar imagen", L"Supprimer l'image", L"Remover imagem", L"移除图片", L"画像を削除"},
+    {L"Imagem atual: ", L"Current image: ", L"Imagen actual: ", L"Image actuelle : ", L"Imagem atual: ", L"当前图片：", L"現在の画像："},
+    {L"nenhuma", L"none", L"ninguna", L"aucune", L"nenhuma", L"无", L"なし"},
+    {L"Fundo", L"Background", L"Fondo", L"Arrière-plan", L"Fundo", L"背景", L"背景"},
+    {L"Escurecer", L"Darken", L"Oscurecer", L"Assombrir", L"Escurecer", L"变暗", L"暗くする"},
+    {L"Blur", L"Blur", L"Desenfoque", L"Flou", L"Desfoque", L"模糊", L"ぼかし"},
+    {L"Restaurar configurações", L"Restore settings", L"Restaurar configuración", L"Restaurer les paramètres", L"Restaurar configurações", L"恢复设置", L"設定を復元"},
+    {L"Volta todas as opções da mira e do fundo para o padrão.", L"Resets all crosshair and background options to default.", L"Restablece todas las opciones de la mira y del fondo.", L"Rétablit toutes les options du réticule et de l'arrière-plan.", L"Repõe todas as opções da mira e do fundo para o padrão.", L"将所有准星和背景选项恢复为默认值。", L"クロスヘアと背景のすべてのオプションを既定値に戻します。"},
+    {L"Restaurar padrões", L"Restore defaults", L"Restaurar valores predeterminados", L"Rétablir les valeurs par défaut", L"Restaurar predefinições", L"恢复默认值", L"デフォルトに戻す"},
+    {L"Overlay de mira fixa para FiveM em janela ou borderless.", L"Fixed crosshair overlay for FiveM in windowed or borderless mode.", L"Superposición de mira fija para FiveM en modo ventana o sin bordes.", L"Superposition de réticule fixe pour FiveM en mode fenêtré ou sans bordure.", L"Sobreposição de mira fixa para FiveM em janela ou borderless.", L"适用于 FiveM 窗口或无边框模式的固定准星叠加层。", L"FiveM のウィンドウ/ボーダーレス用固定クロスヘアオーバーレイ。"},
+    {L"Abrir repositório", L"Open repository", L"Abrir repositorio", L"Ouvrir le dépôt", L"Abrir repositório", L"打开仓库", L"リポジトリを開く"},
+    {L"Versão", L"Version", L"Versión", L"Version", L"Versão", L"版本", L"バージョン"},
+    {L"Perfis", L"Profiles", L"Perfiles", L"Profils", L"Perfis", L"配置", L"プロファイル"},
+    {L"Nome do perfil", L"Profile name", L"Nombre del perfil", L"Nom du profil", L"Nome do perfil", L"配置名称", L"プロファイル名"},
+    {L"+ Criar perfil", L"+ Create profile", L"+ Crear perfil", L"+ Créer un profil", L"+ Criar perfil", L"+ 创建配置", L"+ プロファイルを作成"},
+    {L"Perfil ", L"Profile ", L"Perfil ", L"Profil ", L"Perfil ", L"配置 ", L"プロファイル "},
+    {L"Padrões restaurados", L"Defaults restored", L"Valores predeterminados restaurados", L"Valeurs par défaut rétablies", L"Predefinições restauradas", L"已恢复默认值", L"デフォルトを復元しました"},
+    {L"Wallpaper importado", L"Wallpaper imported", L"Fondo importado", L"Fond d'écran importé", L"Wallpaper importado", L"壁纸已导入", L"壁紙をインポートしました"},
+    {L"Imagem removida", L"Image removed", L"Imagen eliminada", L"Image supprimée", L"Imagem removida", L"图片已移除", L"画像を削除しました"},
+    {L"Imagem da mira atualizada.", L"Crosshair image updated.", L"Imagen de la mira actualizada.", L"Image du réticule mise à jour.", L"Imagem da mira atualizada.", L"准星图片已更新。", L"クロスヘア画像を更新しました。"},
+    {L"Imagem da mira removida.", L"Crosshair image removed.", L"Imagen de la mira eliminada.", L"Image du réticule supprimée.", L"Imagem da mira removida.", L"准星图片已移除。", L"クロスヘア画像を削除しました。"},
+    {L"Não foi possível abrir essa imagem.", L"Could not open this image.", L"No se pudo abrir esta imagen.", L"Impossible d'ouvrir cette image.", L"Não foi possível abrir esta imagem.", L"无法打开此图片。", L"この画像を開けませんでした。"},
+    {L"Perfil criado: ", L"Profile created: ", L"Perfil creado: ", L"Profil créé : ", L"Perfil criado: ", L"配置已创建：", L"プロファイルを作成しました: "},
+    {L" carregado", L" loaded", L" cargado", L" chargé", L" carregado", L" 已加载", L" を読み込みました"},
+    {L"Limite de 8 perfis", L"Limit of 8 profiles", L"Límite de 8 perfiles", L"Limite de 8 profils", L"Limite de 8 perfis", L"最多 8 个配置", L"プロファイルは 8 個までです"},
+    {L"Idioma: ", L"Language: ", L"Idioma: ", L"Langue : ", L"Idioma: ", L"语言：", L"言語: "},
+    {L"Escolher imagem", L"Choose image", L"Elegir imagen", L"Choisir une image", L"Escolher imagem", L"选择图片", L"画像を選択"},
+    {L"Imagens", L"Images", L"Imágenes", L"Images", L"Imagens", L"图片", L"画像"},
+    {L"Todos os arquivos", L"All files", L"Todos los archivos", L"Tous les fichiers", L"Todos os ficheiros", L"所有文件", L"すべてのファイル"},
+    {L"desativada", L"disabled", L"desactivada", L"désactivé", L"desativada", L"已禁用", L"無効"},
+    {L"oculta ao mirar/atirar", L"hidden when aiming/shooting", L"oculta al apuntar/disparar", L"masqué en visant/tirant", L"oculta ao mirar/disparar", L"瞄准/射击时隐藏", L"エイム/射撃時に非表示"},
+    {L"Cor personalizada", L"Custom color", L"Color personalizado", L"Couleur personnalisée", L"Cor personalizada", L"自定义颜色", L"カスタムカラー"},
+    {L"Aplicar", L"Apply", L"Aplicar", L"Appliquer", L"Aplicar", L"应用", L"適用"},
+    {L"Mostrar somente no FiveM", L"Show only in FiveM", L"Mostrar solo en FiveM", L"Afficher uniquement dans FiveM", L"Mostrar apenas no FiveM", L"仅在 FiveM 中显示", L"FiveM でのみ表示"},
+    {L"Quando desligado, a mira aparece também fora do FiveM.", L"When off, the crosshair also appears outside FiveM.", L"Cuando está desactivado, la mira también aparece fuera de FiveM.", L"Lorsque cette option est désactivée, le réticule apparaît aussi en dehors de FiveM.", L"Quando desativado, a mira aparece também fora do FiveM.", L"关闭后，准星也会在 FiveM 之外显示。", L"オフにすると、FiveM 以外でもクロスヘアが表示されます。"},
+    {L"Perfil excluído: ", L"Profile deleted: ", L"Perfil eliminado: ", L"Profil supprimé : ", L"Perfil eliminado: ", L"已删除配置：", L"プロファイルを削除しました: "},
+};
+
+int UiLanguageIndex() {
+    const std::wstring& lang = g_settings.language;
+    if (_wcsicmp(lang.c_str(), L"en-US") == 0) return 1;
+    if (_wcsicmp(lang.c_str(), L"es") == 0) return 2;
+    if (_wcsicmp(lang.c_str(), L"fr") == 0) return 3;
+    if (_wcsicmp(lang.c_str(), L"pt-PT") == 0) return 4;
+    if (_wcsicmp(lang.c_str(), L"zh") == 0) return 5;
+    if (_wcsicmp(lang.c_str(), L"ja") == 0) return 6;
+    return 0;
+}
+
+}  // namespace
+
+const wchar_t* UiText(const wchar_t* pt) {
+    const int lang = UiLanguageIndex();
+    for (const UiTextEntry& entry : kUiTexts) {
+        if (wcscmp(entry.pt, pt) != 0) continue;
+        switch (lang) {
+            case 1: return entry.en;
+            case 2: return entry.es;
+            case 3: return entry.fr;
+            case 4: return entry.ptpt;
+            case 5: return entry.zh;
+            case 6: return entry.ja;
+            default: return entry.pt;
         }
-    } else if (info.status == UpdateStatus::Available &&
-               !info.downloadUrl.empty()) {
-        ShellExecuteW(nullptr, L"open", info.downloadUrl.c_str(), nullptr,
-                      nullptr, SW_SHOWNORMAL);
     }
+    return pt;
 }

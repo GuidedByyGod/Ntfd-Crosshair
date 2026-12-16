@@ -50,7 +50,6 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     }
 
     CreateOverlayWindow();
-    StartUpdateCheck();
 
     if (g_settings.introAnimation) {
         PlayIntro();

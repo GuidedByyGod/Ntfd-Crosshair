@@ -2,8 +2,7 @@
 
 Overlay de mira fixa para Windows, pensado para FiveM/GTA V em modo **janela ou
 borderless**. Aplicativo nativo em **C++20 + Win32 + GDI+** — sem injeção de DLL,
-sem hook, sem leitura de memória de outros processos. A única conexão de rede é
-a verificação automática de atualizações via HTTPS.
+sem hook, sem leitura de memória de outros processos e sem conexões de rede.
 
 > **Repositório de arquitetura — source-available, não compilável por design.**
 > Este repositório público existe para documentar a arquitetura do app, o que
@@ -14,29 +13,35 @@ a verificação automática de atualizações via HTTPS.
 > estudar; **não** é permitido compilar, redistribuir ou vender sem autorização.
 > Documentação técnica detalhada: [docs/ARQUITETURA.md](docs/ARQUITETURA.md).
 >
-> **Instaladores, releases e manifesto de atualização ficam em repositório
-> privado separado.** Este repositório público contém apenas código/documentação.
+> **Instaladores e releases ficam em repositório privado separado.** Este
+> repositório público contém apenas código/documentação.
 
 ## O que faz
 
 - Mira personalizada desenhada no centro do monitor do jogo:
   **Ponto**, **Cruz** ou **Imagem** (PNG/JPG/BMP/GIF com transparência).
-- Paleta de cores da mira e da cor da borda, tamanho, largura, altura, borda,
-  opacidade e deslocamento horizontal/vertical.
+- Paleta de cores da mira e da cor da borda (popover com 40 cores + campo hex),
+  tamanho, largura, altura, borda, opacidade e deslocamento horizontal/vertical.
 - Overlay *click-through*, sempre no topo, sem roubar foco e sem aparecer no
   Alt+Tab.
 - Opção de ocultar a mira enquanto **M1 ou M2** estiver pressionado (como a mira
   fixa do FiveM), com atraso curto de retorno para não cobrir a transição da
   mira do jogo.
-- Mostra a mira somente quando o FiveM está aberto (padrão; configurável).
-- Painel próprio sem moldura, desenhado com GDI+: abas **Mira**, **Banner**,
-  **Resetar** e **Sobre**, com prévia ao vivo.
-- Banner: importa uma imagem local para o fundo do painel.
-- **Perfis**: salvar, carregar e excluir combinações de mira e banner.
+- Mostra a mira somente quando o FiveM está aberto (padrão; configurável na
+  seção **Comportamento**).
+- Painel próprio sem moldura (900×580 lógicos), desenhado com GDI+: sidebar com
+  **Mira**, **Banner**, **Resetar** e **Sobre**, cabeçalho com seletor de idioma
+  e menu de perfis inline, prévia ao vivo e rolagem.
+- **7 idiomas**: português (BR), English (US), Español, Français, português (PT),
+  中文 (简体) e 日本語, com persistência no INI.
+- **Banner**: importa uma imagem local para o fundo do painel, com sliders de
+  **escurecer** (0–90%) e **blur** (0–24 px, aproximado).
+- **Perfis**: criar, carregar e excluir perfis inline no cabeçalho (até 8); as
+  alterações são salvas automaticamente no perfil ativo.
 - Animação de abertura (splash) opcional.
 - Tema preto e branco, DPI **Per-Monitor V2**, layout escalável.
-- **Sobre**: versão atual (`1.1.0`), link para este repositório e atualização
-  automática (verifica ao abrir, baixa o instalador e valida SHA-256).
+- **Sobre**: versão atual (`1.2.0`) e link para este repositório. **Sem
+  auto-update** nem verificador de atualizações.
 - Modo **Fullscreen/UIAccess** opcional no app original (launcher separado, não
   incluído neste repositório) para sobrepor fullscreen real via banda 2 do DWM.
 - O app original é distribuído com instalador Windows (Inno Setup): pasta
@@ -50,10 +55,9 @@ a verificação automática de atualizações via HTTPS.
 - Não captura tela, não lê teclado globalmente e não envia input sintético
   (`SendInput`). A única leitura global é o estado dos botões M1/M2
   (`GetAsyncKeyState`), usada apenas para a opção "ocultar ao mirar/atirar".
-- Não acessa a internet para navegação, telemetria ou coleta: a única conexão é
-  um GET HTTPS ao manifesto `version.json` (em repositório privado de releases)
-  para verificar atualizações e, se houver versão nova, o download do instalador
-  pelo link informado.
+- Não se conecta à internet: não há verificação de atualizações, telemetria nem
+  coleta de dados. O único uso externo é `ShellExecuteW` para abrir o
+  repositório no navegador quando o usuário clica em **Abrir repositório**.
 - Não escreve no Registro do Windows; a configuração fica em arquivos INI.
 - Não é cheat: é uma janela em camadas desenhada sobre o desktop. Não move a
   mira, não trava em alvo e não interage com o jogo.
@@ -74,9 +78,10 @@ a verificação automática de atualizações via HTTPS.
              ▼                            ▼                            ▼
   ┌──────────────────────┐     ┌────────────────────────┐    ┌───────────────────┐
   │ app.h / app.cpp      │◄───►│ main_window.cpp        │    │ dialogs.cpp       │
-  │ Settings, INI,       │     │ painel custom-drawn,   │    │ splash animado +  │
-  │ perfis, GDI+, mira,  │     │ abas, sliders, paleta, │    │ janela de perfis  │
-  │ caminhos, FiveM      │     │ toggles, escolher img  │    └───────────────────┘
+  │ Settings, INI,       │     │ painel custom-drawn,   │    │ splash animado    │
+  │ perfis, GDI+, mira,  │     │ sidebar, idiomas,      │    └───────────────────┘
+  │ caminhos, UiText,    │     │ perfis inline, páginas,│
+  │ FiveM                │     │ popovers, scroll       │
   └──────────┬───────────┘     └───────────┬────────────┘
              │                             │ ApplySettings / UpdateOverlayNow
              ▼                             ▼
@@ -101,9 +106,9 @@ a verificação automática de atualizações via HTTPS.
 |---|---|---|
 | `src/main.cpp` | Entrada `wWinMain`, DPI Per-Monitor V2, instância única, inicialização de COM/GDI+, carregamento inicial e loop de mensagens. | Sim |
 | `src/app.h` | Tipos compartilhados (`Settings`, `Fonts`, enums), constantes de tema, globais e declarações das funções. | Sim |
-| `src/app.cpp` | Leitura/gravação de INI e perfis, caminhos em `%LOCALAPPDATA%`, fontes, utilitários GDI+, `DrawCrosshair`, carregamento do logo embutido, `IsFiveMRunning`, `ApplySettings` e atualização automática (WinHTTP + SHA-256 via BCrypt). | Sim |
-| `src/main_window.cpp` | Janela principal sem moldura, pintura com GDI+, páginas Mira/Banner/Resetar/Sobre, hotspots, sliders, paleta de cores, edição de valores, importação de imagens, timers. | Sim |
-| `src/dialogs.cpp` | Splash animado em janela em camadas e janela de gerenciamento de perfis (salvar/carregar/excluir). | Sim |
+| `src/app.cpp` | Leitura/gravação de INI e perfis, caminhos em `%LOCALAPPDATA%`, fontes, utilitários GDI+, `DrawCrosshair`, carregamento do logo embutido, `IsFiveMRunning`, `ApplySettings`, tabela de traduções `UiText` e `OpenRepository`. | Sim |
+| `src/main_window.cpp` | Janela principal sem moldura (900×580 lógicos), pintura com GDI+, sidebar, cabeçalho com idioma/perfis, páginas Mira/Banner/Resetar/Sobre, popovers, sliders, paleta de cores, edição inline, importação de imagens, rolagem e timers. | Sim |
+| `src/dialogs.cpp` | Splash animado em janela em camadas (a janela de perfis legada permanece compilada, mas a interface atual usa o menu inline de perfis). | Sim |
 | `src/overlay.cpp` | Implementação real da janela de overlay: criação, bitmap/DIB, composição GDI+, `UpdateLayeredWindow`, posicionamento no monitor e regras de visibilidade. | **Omitido** |
 | `src/uiaccess_launcher.cpp` | Launcher elevado do modo Fullscreen/UIAccess, extração do Core embutido e início com token UIAccess. | **Omitido** |
 | `build.bat`, `NtfdCrosshair.rc`, manifests, `assets/` | Build, ícone/logo embutidos, manifestos de DPI/execução. | **Omitidos** |
@@ -117,7 +122,7 @@ a verificação automática de atualizações via HTTPS.
 | Vídeo / desenho | GDI+ (`GdiplusStartup`, `Graphics`, `Bitmap`, `Image`, `Font`, `Pen`, `Brush`, `GraphicsPath`), `UpdateLayeredWindow`, DIB section, `MonitorFromWindow`, `GetMonitorInfoW`, `DwmSetWindowAttribute` | Desenhar a mira e o painel; overlay transparente/click-through; centralizar no monitor correto; tema escuro/cantos arredondados das próprias janelas. |
 | Arquivos | `GetPrivateProfileStringW`/`GetPrivateProfileIntW`/`WritePrivateProfileStringW`; `SHGetKnownFolderPath(FOLDERID_LocalAppData)`; `FindFirstFileW`/`DeleteFileW`; `Gdiplus::Image` para arquivos escolhidos pelo usuário | Salvar/carregar `settings.ini` e perfis; abrir imagens de mira/banner escolhidas localmente. |
 | COM | `CoInitializeEx`, `IFileOpenDialog` (`CLSID_FileOpenDialog`), `CoTaskMemFree` | Diálogo padrão "Escolher imagem" (filtro `*.png;*.jpg;*.jpeg;*.bmp;*.gif`) e pasta LocalAppData. |
-| Rede | `WinHttpOpen`/`WinHttpConnect`/`WinHttpOpenRequest` (HTTPS GET), `WinHttpSetTimeouts`; `BCryptOpenAlgorithmProvider`/`BCryptHashData` (SHA-256); `ShellExecuteW` para abrir o repositório/instalador | Verificação automática de atualizações ao abrir, download do instalador quando houver versão nova e link do repositório. Não há coleta nem telemetria. |
+| Rede | Nenhuma API de rede | Não há verificação de atualizações nem telemetria. `ShellExecuteW` (shell32) apenas abre `https://github.com/GuidedByyGod/Ntfd-Crosshair` no navegador quando o usuário clica em **Abrir repositório** na aba Sobre. |
 | Registro | Nenhum | Configuração usa INI, não Registry. (O instalador registra a desinstalação no Windows.) |
 | Injeção / hooks | Nenhum | Sem `LoadLibrary`, `WriteProcessMemory`, `CreateRemoteThread`, `SetWindowsHookEx` ou `SendInput`. |
 
@@ -141,11 +146,15 @@ a verificação automática de atualizações via HTTPS.
 
 Seções do INI:
 
-- `[General]`: `ShowOnlyWithFiveM`, `IntroAnimation`, `HideWhenAiming`
+- `[General]`: `ShowOnlyWithFiveM`, `IntroAnimation`, `HideWhenAiming`,
+  `Language` (`pt-BR` padrão; também `en-US`, `es`, `fr`, `pt-PT`, `zh`, `ja`)
 - `[Crosshair]`: `Enabled`, `Type` (0=Ponto, 1=Cruz, 2=Imagem), `Color`,
   `Outline`, `OutlineColor`, `Size`, `Width`, `Height`, `Border`, `Opacity`,
-  `OffsetX`, `OffsetY`, `ImagePath`
-- `[Banner]`: `Wallpaper`
+  `OffsetX`, `OffsetY`, `ImagePath` — padrões: Cruz, `#FFFFFF`, sem contorno,
+  tamanho `2.00`, largura `0.57`, altura `0.52`, borda `0`, opacidade `100%`.
+- `[Banner]`: `Wallpaper`, `Dim` (0–90, padrão 45), `Blur` (0–24 px, padrão 6)
+- O nome do perfil ativo não fica no INI principal; as alterações são gravadas
+  automaticamente no arquivo do perfil ativo em `profiles\*.ini`.
 
 ## Por que este repositório não compila
 
@@ -182,8 +191,8 @@ compilável nem contém binários.
     └── dialogs.cpp
 ```
 
-O `version.json`, os instaladores e as releases ficam em repositório privado
-separado; não são versionados neste repositório público.
+Os instaladores e as releases ficam em repositório privado separado; não são
+versionados neste repositório público.
 
 ## Limitações (do app original)
 

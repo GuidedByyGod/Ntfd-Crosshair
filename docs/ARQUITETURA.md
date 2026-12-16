@@ -17,11 +17,8 @@ principais:
    desenha apenas a mira no centro do monitor do jogo.
 
 Não há injeção de DLL, hooks, threads remotas, leitura/escrita de memória de
-outros processos, captura de tela ou registro do Windows. A única conexão de
-rede é a verificação automática de atualizações via HTTPS (manifesto
-`version.json` (em repositório privado de releases) e, quando há versão nova, o
-instalador. A detecção do
-FiveM é somente leitura da lista de processos.
+outros processos, captura de tela, registro do Windows nem conexões de rede.
+A detecção do FiveM é somente leitura da lista de processos.
 
 ### Modos de execução
 
@@ -51,25 +48,25 @@ src/
 
 Define:
 
-- Constantes de identidade e janelas: `kAppName`, `kAppVersion`, classes
-  `NtfdCrosshair.Main`, `NtfdCrosshair.Splash`, `NtfdCrosshair.Profiles`.
-- Dimensões lógicas do painel (`kWinW = 1010`, `kWinH = 648`), timers
+- Constantes de identidade e janelas: `kAppName`, `kAppVersion`, `kRepoUrl` e
+  classes `NtfdCrosshair.Main`, `NtfdCrosshair.Splash`, `NtfdCrosshair.Profiles`.
+- Dimensões lógicas do painel (`kWinW = 900`, `kWinH = 580`), timers
   (`kTimerWorld = 1` a cada 500 ms, `kTimerMouse = 3` a cada 16 ms,
-  `kTimerSplash = 2`), `kMsgSplashDone = WM_APP + 1` e
-  `kMsgUpdateChanged = WM_APP + 2`.
+  `kTimerSplash = 2`) e `kMsgSplashDone = WM_APP + 1`.
 - Enums `CrosshairType` (`kTypeDot = 0`, `kTypeCross = 1`, `kTypeImage = 2`) e
   `Page` (`Mira`, `Banner`, `Resetar`, `Sobre`).
-- Constantes de atualização: `kAppVersion`, `kRepoUrl`, `kUpdateManifestUrl`,
-  `UpdateStatus` e `UpdateInfo`.
 - Tema de cores fixo (`namespace Rgb`).
 - Estrutura `Settings`: flags de comportamento, dados da mira (tipo, cor, borda,
-  contorno, tamanho, largura, altura, opacidade, offsets, caminho da imagem) e
-  caminho do wallpaper.
+  contorno, tamanho, largura, altura, opacidade, offsets, caminho da imagem),
+  caminho do wallpaper, `dim` (0–90), `blur` (0–24) e `language` (padrão
+  `pt-BR`). Padrões da mira: Cruz, `#FFFFFF`, sem contorno, tamanho `2.00`,
+  largura `0.57`, altura `0.52`, borda `0`, opacidade `100%`.
 - Estrutura `Fonts`: fontes GDI+ por papel (título, navegação, corpo, valores,
   splash, diálogo).
 - Globais de estado (`g_settings`, `g_fonts`, `g_page`, `g_fiveMRunning`,
-  `g_overlayVisible`, `g_scale`, imagens carregadas etc.).
-- Declarações das funções de configuração, desenho, overlay e janelas.
+  `g_overlayVisible`, `g_scale`, `g_currentProfile`, imagens carregadas etc.).
+- Declarações das funções de configuração, desenho, overlay, janelas,
+  `IsFiveMRunning`, `OpenRepository` e `UiText`.
 
 ### `app.cpp` — estado, persistência e desenho da mira
 
@@ -77,10 +74,14 @@ Responsabilidades:
 
 - **Configuração**: lê/grava INI via APIs de perfil do Windows
   (`GetPrivateProfileStringW`, `GetPrivateProfileIntW`,
-  `WritePrivateProfileStringW`). Cores são salvas como `#RRGGBB`.
+  `WritePrivateProfileStringW`). Cores são salvas como `#RRGGBB`; o idioma é
+  validado contra a lista suportada (`pt-BR`, `en-US`, `es`, `fr`, `pt-PT`,
+  `zh`, `ja`). A leitura aplica limites (`dim` 0–90, `blur` 0–24 etc.).
 - **Perfis**: lista `profiles\*.ini` com `FindFirstFileW`/`FindNextFileW`, cria
   nomes saneados (remove `<>:"/\|?*` e caracteres de controle, faz trim e limita
-  a 40 caracteres), salva/carrega/exclui perfis.
+  a 40 caracteres), salva/carrega/exclui perfis. `g_currentProfile` guarda o
+  perfil ativo; `SaveSettings()` grava também o perfil ativo, então qualquer
+  alteração feita na interface é persistida nele automaticamente.
 - **Caminhos**: `AppDataDir()` usa `SHGetKnownFolderPath(FOLDERID_LocalAppData)`
   (com fallback para `%LOCALAPPDATA%` e pasta do exe); configuração em
   `%LOCALAPPDATA%\NotFound\NtfdCrosshair\settings.ini` e perfis em
@@ -110,14 +111,14 @@ Responsabilidades:
   (`CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)`), percorre com
   `Process32FirstW`/`Process32NextW`, converte o nome para minúsculas e procura
   a substring `fivem`. Não abre o processo nem lê memória.
-- **Atualizações**: `StartUpdateCheck()` dispara uma thread que faz GET HTTPS via
-  WinHTTP do `version.json`, compara a versão com `kAppVersion` (semântica
-  `major.minor.patch`), baixa o instalador indicado, confere o SHA-256 com
-  BCrypt e salva em `%LOCALAPPDATA%\NotFound\NtfdCrosshair\updates`. O estado
-  fica em `g_updateInfo` (protegido por mutex) e a UI é notificada por
-  `PostMessageW(kMsgUpdateChanged)`. `InstallDownloadedUpdate()` executa o
-  instalador baixado e fecha o app; `OpenRepository()` abre `kRepoUrl` no
-  navegador via `ShellExecuteW`.
+- **Traduções**: `UiText(pt)` procura o literal em português na tabela
+  `kUiTexts` e retorna o texto no idioma atual (`g_settings.language`);
+  português é o idioma padrão e chaves sem tradução caem no próprio texto em
+  português. A tabela cobre 7 idiomas: `pt-BR`, `en-US`, `es`, `fr`, `pt-PT`,
+  `zh` e `ja`.
+- **Repositório**: `OpenRepository()` abre `kRepoUrl` no navegador via
+  `ShellExecuteW` (somente por ação do usuário na aba Sobre). Não há verificação
+  de atualizações.
 
 ### `main.cpp` — bootstrap
 
@@ -129,8 +130,7 @@ Fluxo de `wWinMain`:
    restaura e foca a janela principal existente.
 3. `CoInitializeEx(COINIT_APARTMENTTHREADED)` e `GdiplusStartup`.
 4. `LoadSettings()`, `CreateFonts()`, `LoadBrandAssets()`, `CreateMainWindow()`.
-5. `CreateOverlayWindow()` e `StartUpdateCheck()` (verificação automática de
-   atualizações).
+5. `CreateOverlayWindow()`.
 6. Se `introAnimation` estiver ligado, `PlayIntro()` (splash em janela em
    camadas); senão mostra a janela principal e chama `UpdateOverlayNow()`.
 7. Loop `GetMessageW`/`TranslateMessage`/`DispatchMessageW` até a janela ser
@@ -139,43 +139,60 @@ Fluxo de `wWinMain`:
 
 ### `main_window.cpp` — painel principal
 
-- Janela `WS_POPUP` com classe `NtfdCrosshair.Main`, tamanho lógico 1010×648
+- Janela `WS_POPUP` com classe `NtfdCrosshair.Main`, tamanho lógico 900×580
   escalado por DPI (`g_scale = GetDpiForWindow / 96`).
 - Pintura em `PaintMain`: cria DC de memória + bitmap GDI, desenha um bitmap
-  GDI+ 32bpp (fundo com gradiente ou wallpaper, sidebar, header, página atual,
-  popover de paleta, toast, editor de valor quando ativo) e copia para a tela.
+  GDI+ 32bpp (fundo com wallpaper/gradiente, sidebar, cabeçalho, página atual com
+  scroll, popovers, toast e editor inline) e copia para a tela.
 - Cantos arredondados/tema escuro via `DwmSetWindowAttribute` (atributos 20, 33
   e 34) quando a versão do Windows suporta; versão obtida com
   `RtlGetVersion` de `ntdll.dll` apenas para decidir se aplica os atributos.
+- **Layout**:
+  - **Sidebar** (204 px lógicos): logo + nome, itens **Mira**, **Banner**,
+    **Resetar** e **Sobre** com ícones vetoriais desenhados com `GraphicsPath`.
+  - **Cabeçalho**: título/subtítulo da página; pílula de idioma com bandeira
+    vetorial e menu de 7 idiomas; pílula de perfis (nome do perfil ativo ou
+    "Perfis") com menu inline (lista de perfis com botão × para excluir, campo
+    "Nome do perfil" e botão "+ Criar perfil"); botões minimizar e fechar.
+  - **Conteúdo rolável** com clip em `kPageTop..kMainBottom`; rolagem por roda
+    do mouse (54 px por passo) ou arrastando a barra de rolagem à direita.
 - **Páginas** (enum `Page`):
-  - **Mira**: toggle "Mira personalizada", prévia ao vivo, tipo (Ponto/Cruz/
-    Imagem), importar/remover imagem, cor da mira (paleta), contorno e cor da
-    borda, sliders de tamanho, largura, altura, borda, opacidade, offsets X/Y,
-    toggles de comportamento.
-  - **Banner**: importar/remover wallpaper do fundo do painel.
-  - **Resetar**: `ResetAllSettings()` restaura tudo aos padrões.
-  - **Sobre**: nome e versão (`kAppVersion`), link/botão do repositório,
-    status da atualização automática e botões para verificar novamente ou
-    instalar/baixar uma atualização quando disponível.
+  - **Mira**: card superior com toggle "Mira personalizada", tipo (Ponto/Cruz/
+    Imagem), seletor de cor em hex, toggle de borda, paleta e prévia ao vivo;
+    seção "Tamanho e posição" com cards **Dimensões** (tamanho, largura, altura,
+    borda) e **Aparência e posição** (opacidade, horizontal, vertical, cor da
+    borda/paleta); seção **Comportamento** com toggles "Ocultar ao mirar/atirar"
+    e "Mostrar somente no FiveM".
+  - **Banner**: importar/remover wallpaper do painel, nome da imagem atual e
+    sliders de escurecer/blur.
+  - **Resetar**: `ResetAllSettings()` restaura a mira e o fundo aos padrões
+    (preservando o idioma).
+  - **Sobre**: nome, versão (`kAppVersion`), botão/link do repositório. Sem
+    seção de atualizações.
+- **Popovers**: paleta de 40 cores em grade 8×5 com campo hex por alvo (mira ou
+  borda), menu de idiomas e menu de perfis; posicionados em coordenadas de
+  janela, fecham ao clicar fora e ficam acima da página.
 - Interação própria: cada controle se registra como *hotspot* retangular
-  (`AddHotspot`), com hit-test em coordenadas lógicas; hover/pressed; arrastar
-  sliders (limitado a ~120 Hz); botão de valor abre um `EDIT` filho temporário
-  para digitar número; `IFileOpenDialog` escolhe imagens com filtro
+  (`AddHotspot`, respeitando o clip do scroll), com hit-test em coordenadas
+  lógicas; hover/pressed; arrastar sliders (limitado a ~120 Hz); botão de valor
+  e campo hex abrem um `EDIT` filho temporário para digitar; o campo de nome do
+  perfil usa outro `EDIT` filho; `IFileOpenDialog` escolhe imagens com filtro
   `*.png;*.jpg;*.jpeg;*.bmp;*.gif`.
-- Cabeçalho com botões Perfis (abre `ShowProfilesDialog`) e Minimizar; arrastar
-  a janela pelos 92 px superiores (`WM_NCHITTEST` devolve `HTCAPTION` fora de
-  controles).
+- **Fundo**: wallpaper local em modo *cover* com escurecimento (`dim`) e blur
+  aproximado (downscale/upscale em cache por caminho+nível) ou gradiente radial
+  padrão quando não há wallpaper; sidebar semitransparente.
+- Arrastar a janela pelos 92 px superiores (`WM_NCHITTEST` devolve `HTCAPTION`
+  fora de controles).
 - **Timers**:
   - `kTimerMouse` (16 ms): chama `RefreshOverlayVisibility()` para atualizar
     visibilidade da mira (M1/M2, FiveM etc.) sem redesenhar o painel inteiro.
   - `kTimerWorld` (500 ms): consulta `IsFiveMRunning()`, atualiza
     `g_fiveMRunning`, chama `RefreshOverlayVisibility()` e limpa toasts
     expirados.
-- `WM_CLOSE` salva configurações; `WM_DESTROY` mata timers, fecha perfis,
-  destrói o overlay (`DestroyOverlayWindow`) e posta `WM_QUIT`.
-- `kMsgUpdateChanged` (custom `WM_APP + 2`) apenas invalida o painel para
-  mostrar o novo estado da atualização.
-- `WM_DPICHANGED` atualiza escala e tamanho da janela.
+- `WM_CLOSE` salva configurações; `WM_DESTROY` mata timers, fecha editores e
+  menu de perfis, destrói o overlay (`DestroyOverlayWindow`) e posta `WM_QUIT`.
+- `WM_DPICHANGED` atualiza escala e tamanho da janela e recria os recursos de
+  edição (`EDIT`).
 
 ### `dialogs.cpp` — splash e perfis
 
@@ -183,11 +200,9 @@ Fluxo de `wWinMain`:
   WS_EX_TOOLWINDOW | WS_EX_TOPMOST`) desenhada com GDI+ e apresentada com
   `UpdateLayeredWindow`; animação por timer (`kTimerSplash`) até
   `kMsgSplashDone`; ao terminar, mostra a janela principal e atualiza o overlay.
-- **Perfis**: janela `NtfdCrosshair.Profiles` com lista de perfis
-  (`ListProfiles()`), resumo do perfil selecionado, botões salvar/carregar/
-  excluir, campo de nome (`EDIT`) e validação via `SaveProfile`/
-  `LoadProfile`/`DeleteProfile`. Também usa `DwmSetWindowAttribute` para cantos
-  arredondados/escuro.
+- **Perfis (legado)**: a janela `NtfdCrosshair.Profiles` e seu código continuam
+  compilados em `dialogs.cpp`, mas não são abertos pela interface nova — os
+  perfis são gerenciados inline no cabeçalho.
 
 ### `overlay.cpp` (omitido neste repositório)
 
@@ -268,25 +283,22 @@ Timer 500 ms ──► IsFiveMRunning()
                   └── CreateToolhelp32Snapshot → nomes de processos com "fivem"
                   └── atualiza g_fiveMRunning → RefreshOverlayVisibility()
 
-StartUpdateCheck (thread) ──► GET HTTPS version.json (WinHTTP)
-                  ├── compara com kAppVersion
-                  ├── se nova: baixa instalador + verifica SHA-256 (BCrypt)
-                  └── salva em updates\ e notifica kMsgUpdateChanged
+Aba Sobre ──► OpenRepository() → ShellExecuteW(kRepoUrl) (somente ao clicar)
 ```
 
-## 3.1. Atualização automática e instalador
+## 3.1. Instalador e distribuição
 
-- **Manifesto**: `version.json` no repositório privado de releases, com
-  `version`, `url`, `sha256` e `notes`. O app faz a verificação automaticamente
-  ao abrir.
-- **Fluxo**: se a versão remota for maior e houver `url` + `sha256`, baixa o
-  instalador, valida o SHA-256 e deixa pronto para instalar na aba **Sobre**.
-  Se só houver versão maior sem URL, mostra "nova versão disponível" e o botão
-  abre o link.
+- O app **não** faz verificação de atualizações nem conexões de rede; a aba
+  **Sobre** mostra apenas a versão e o link do repositório.
 - **Instalador (fora deste repositório público)**: Inno Setup, instalação por
-  usuário em `%LOCALAPPDATA%\Programs\Ntfd Crosshair`, com atalhos, desinstalador
-  e verificação do Visual C++ Redistributable 2015-2022 x64 (baixa e instala se
-  faltar) e checagem de Windows 10/11 x64.
+  usuário em `%LOCALAPPDATA%\Programs\Ntfd Crosshair`, com atalhos no Menu
+  Iniciar, atalhos opcionais (Área de Trabalho e Fullscreen), desinstalador,
+  checagem de Windows 10/11 x64 e verificação do Visual C++ Redistributable
+  2015-2022 x64 (baixa de `https://aka.ms/vs/17/release/vc_redist.x64.exe` e
+  instala se faltar).
+- Releases e instaladores ficam no repositório privado
+  `GuidedByyGod/Ntfd-Crosshair-Releases`; este repositório público contém apenas
+  código e documentação.
 
 ## 4. Dados persistidos
 
@@ -299,27 +311,32 @@ Local: `%LOCALAPPDATA%\NotFound\NtfdCrosshair\settings.ini`
 | General | `ShowOnlyWithFiveM` | `1` | 0/1 |
 | General | `IntroAnimation` | `1` | 0/1 |
 | General | `HideWhenAiming` | `0` | 0/1 |
+| General | `Language` | `pt-BR` | `pt-BR`, `en-US`, `es`, `fr`, `pt-PT`, `zh`, `ja` |
 | Crosshair | `Enabled` | `1` | 0/1 |
 | Crosshair | `Type` | `1` (Cruz) | 0=Ponto, 1=Cruz, 2=Imagem |
 | Crosshair | `Color` | `#FFFFFF` | `#RRGGBB` |
-| Crosshair | `Outline` | `1` | 0/1 |
+| Crosshair | `Outline` | `0` | 0/1 |
 | Crosshair | `OutlineColor` | `#000000` | `#RRGGBB` |
-| Crosshair | `Size` | `1.0` | 0.5–2.0 |
-| Crosshair | `Width` | `1.0` | 0.5–2.0 |
-| Crosshair | `Height` | `1.0` | 0.5–2.0 |
-| Crosshair | `Border` | `1` | 0–6 px |
-| Crosshair | `Opacity` | `100` | 10–100 % |
-| Crosshair | `OffsetX` | `0` | -300–300 |
-| Crosshair | `OffsetY` | `0` | -300–300 |
+| Crosshair | `Size` | `2.0` | 0–2 |
+| Crosshair | `Width` | `0.57` | 0–2 |
+| Crosshair | `Height` | `0.52` | 0–2 |
+| Crosshair | `Border` | `0` | 0–10 px |
+| Crosshair | `Opacity` | `100` | 0–100 % |
+| Crosshair | `OffsetX` | `0` | -100–100 |
+| Crosshair | `OffsetY` | `0` | -100–100 |
 | Crosshair | `ImagePath` | vazio | caminho local escolhido pelo usuário |
 | Banner | `Wallpaper` | vazio | caminho local escolhido pelo usuário |
+| Banner | `Dim` | `45` | 0–90 % |
+| Banner | `Blur` | `6` | 0–24 px (aproximado) |
 
 ### Perfis
 
 Local: `%LOCALAPPDATA%\NotFound\NtfdCrosshair\profiles\*.ini`
 
-Cada perfil usa o mesmo formato de `WriteSettingsTo`/`ReadSettingsFrom`, com o
-nome do arquivo sendo o nome do perfil saneado + `.ini`.
+Os perfis em `profiles\*.ini` usam o mesmo formato de `WriteSettingsTo`/
+`ReadSettingsFrom`; o nome do arquivo é o nome do perfil saneado + `.ini`.
+Enquanto um perfil está ativo, `SaveSettings()` regrava o `settings.ini` e
+também o arquivo do perfil ativo.
 
 ## 5. O que o app toca no Windows (detalhado)
 
@@ -377,13 +394,10 @@ Não há `OpenProcess`, `ReadProcessMemory`, `WriteProcessMemory`,
 
 ### Rede e Registro
 
-- `WinHttpOpen`, `WinHttpConnect`, `WinHttpOpenRequest`, `WinHttpSendRequest`,
-  `WinHttpReceiveResponse`, `WinHttpReadData`, `WinHttpSetTimeouts` para GET
-  HTTPS do `version.json` (e do instalador quando há versão nova).
-- `BCryptOpenAlgorithmProvider`, `BCryptHashData`, `BCryptFinishHash` para o
-  SHA-256 do instalador baixado.
-- `ShellExecuteW` para abrir o repositório no navegador e executar o instalador
-  baixado.
+- Nenhuma API de rede (sem WinHTTP/BCrypt e sem verificação de atualizações).
+  `ShellExecuteW` é usado apenas em `OpenRepository()` para abrir
+  `https://github.com/GuidedByyGod/Ntfd-Crosshair` no navegador quando o usuário
+  clica em **Abrir repositório**.
 - Nenhuma API de Registro no app (o instalador registra a desinstalação).
 - Sem telemetria, analytics ou envio de dados de uso.
 
@@ -396,7 +410,7 @@ Não há `OpenProcess`, `ReadProcessMemory`, `WriteProcessMemory`,
 | `build.bat` | Script de build com compilador, bibliotecas e etapas de geração do executável. |
 | `NtfdCrosshair.rc`, `src/*.manifest`, `src/uiaccess.rc` | Recursos e manifestos de build. |
 | `installer/` (script Inno Setup), `dist/` | Gerador do instalador e instaladores gerados; não fazem parte deste repositório público. |
-| `version.json`, releases/instaladores | Ficam em repositório privado separado; não são versionados neste repositório público. |
+| Releases e instaladores | Ficam em repositório privado separado; não são versionados neste repositório público. |
 | `assets/` (`ntfd-logo.png`, `ntfd-app.ico`, README de marca) | Assets de marca, não licenciados com o código. |
 | `build/`, `dist/` | Artefatos de compilação/distribuição; ignorados no `.gitignore`. |
 
@@ -420,9 +434,9 @@ comportamento do app.
   real o app original usa o modo UIAccess/banda 2 (não incluído aqui).
 - **Sem persistência de imagens**: o INI guarda apenas o caminho local; os
   arquivos originais ficam onde o usuário escolheu.
-- **Sem telemetria**. A única rede é a verificação automática de atualizações
-  via HTTPS no repositório privado de releases e o download do instalador quando
-  houver versão nova (acesso ao GitHub privado exige autenticação/token).
+- **Sem rede nem telemetria**. O app não abre conexões; o único uso externo é o
+  `ShellExecuteW` que abre o link do repositório quando o usuário clica no botão
+  na aba **Sobre**. Não há auto-update.
 - **Não compilável por design**: a ausência de `overlay.cpp` e dos arquivos de
   build/recursos é intencional.
 
