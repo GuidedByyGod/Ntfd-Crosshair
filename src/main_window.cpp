@@ -2671,6 +2671,11 @@ LRESULT CALLBACK MainWindowProcedure(HWND hwnd, UINT message, WPARAM wParam,
                 }
             }
             return 0;
+        case WM_DISPLAYCHANGE:
+            // Troca de resolucao/modo (fullscreen exclusivo): recentraliza a
+            // mira imediatamente; o overlay tambem faz a checagem periodica.
+            UpdateOverlayNow();
+            return 0;
         case WM_DPICHANGED: {
             if (g_edit) CommitEdit(true);
             g_scale = HIWORD(wParam) / 96.0f;

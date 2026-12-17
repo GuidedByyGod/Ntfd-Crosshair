@@ -31,7 +31,7 @@
 // ---------------------------------------------------------------- constantes
 
 constexpr wchar_t kAppName[] = L"Ntfd Crosshair";
-constexpr wchar_t kAppVersion[] = L"1.2.0";
+constexpr wchar_t kAppVersion[] = L"1.2.1";
 constexpr wchar_t kRepoUrl[] =
     L"https://github.com/GuidedByyGod/Ntfd-Crosshair";
 constexpr wchar_t kMainClass[] = L"NtfdCrosshair.Main";

@@ -233,6 +233,16 @@ O comportamento documentado da implementação original:
   plano quando o FiveM está rodando; senão a janela principal), usa
   `GetMonitorInfoW().rcMonitor` como retângulo físico, centraliza e soma
   `offsetX`/`offsetY`.
+- **Mudança de resolução/modo (fullscreen exclusivo)**: `UpdateOverlayNow`
+  guarda o último `rcMonitor` usado; `RefreshOverlayGeometryIfChanged` (no
+  timer de 16 ms, limitado a ~8 checagens/s) compara com o retângulo atual e
+  reconstrói/reposiciona a camada quando muda. A janela do overlay e a janela
+  principal também tratam `WM_DISPLAYCHANGE`/`WM_DPICHANGED` chamando
+  `UpdateOverlayNow()`. Assim a mira continua centralizada no Windows 10
+  quando o jogo entra/sai de fullscreen exclusivo ou troca de resolução.
+- **Centralização subpixel**: a camada é sempre par (largura/altura arredondadas
+  para par) e o `dstPoint` usa `lround` do centro do monitor; evita o desvio de
+  0,5 px que deixava a mira levemente deslocada em relação à mira padrão do jogo.
 - **Visibilidade**:
   - `BaseOverlayVisible`: `enabled`, imagem necessária para o tipo Imagem,
     `showOnlyWithFiveM` exige `g_fiveMRunning`.

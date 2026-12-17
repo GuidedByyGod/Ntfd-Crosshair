@@ -41,7 +41,7 @@ sem hook, sem leitura de memória de outros processos e sem conexões de rede.
   alterações são salvas automaticamente no perfil ativo.
 - Animação de abertura (splash) opcional.
 - Tema preto e branco, DPI **Per-Monitor V2**, layout escalável.
-- **Sobre**: versão atual (`1.2.0`) e link para este repositório. **Sem
+- **Sobre**: versão atual (`1.2.1`) e link para este repositório. **Sem
   auto-update** nem verificador de atualizações.
 - **Launcher UIAccess/Fullscreen** (arquivo único, não incluído neste
   repositório): é o app distribuído pelo instalador. Roda elevado, inicia o
